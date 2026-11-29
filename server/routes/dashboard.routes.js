@@ -12,7 +12,8 @@ const {
   getProfitReport,
   getInventoryValuation,
   getAlertSummary,
-  getInventorySalesOverview
+  getInventorySalesOverview,
+  getAnalyticsOverview
 } = require("../controllers/dashboard.controller");
 
 const verifyToken = require("../middleware/auth.middleware");
@@ -43,6 +44,13 @@ router.get(
   verifyToken,
   authorizeRoles("admin", "staff"),
   getSalesSummary
+);
+
+router.get(
+  "/overview",
+  verifyToken,
+  authorizeRoles("admin", "staff"),
+  getAnalyticsOverview
 );
 
 /* ============================================================

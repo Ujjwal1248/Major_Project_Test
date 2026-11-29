@@ -20,3 +20,5 @@ console.log('   6. Pagination - works');
 console.log('   7. Sorting - works');
 console.log('   8. Complex query - now FIXED (all types validate)');
 console.log('\n✅ VALIDATION ERRORS FIXED!\n');
+
+process.exit(0);

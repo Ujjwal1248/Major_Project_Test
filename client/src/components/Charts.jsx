@@ -12,14 +12,14 @@ import {
 
 // ─── Shared Palette (matches mandatory color spec) ───
 const PALETTE = {
-  primary:  '#4f46e5',   // Indigo-600 — sales/revenue
-  accent:   '#3b82f6',   // Blue-500  — forecast/secondary
+  primary:  '#176b58',
+  accent:   '#d97745',
   success:  '#22c55e',   // Green-500 — revenue/in-stock
   warning:  '#eab308',   // Yellow-500 — low stock
   danger:   '#ef4444',   // Red-500   — out of stock
   muted:    '#94a3b8',   // slate-400 — averages/ref lines
-  grid:     '#f1f5f9',   // light grid
-  gridDark: '#1e293b',   // dark grid
+  grid:     '#e4e8e3',
+  gridDark: '#29352f',
 }
 
 // Friendly number formatter

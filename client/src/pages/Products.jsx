@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Plus, Search, AlertCircle, Upload, Download, AlertTriangle,
-  RefreshCw, Package, SlidersHorizontal, Grid, List, Eye, Edit, Trash2, Check, Zap, X
+  RefreshCw, Package, SlidersHorizontal, Grid, List, Eye, Edit, Trash2, Check, X
 } from 'lucide-react'
 import { Table } from '../components/Table'
 import { Modal } from '../components/Modal'
@@ -11,12 +11,17 @@ import { getProducts, createProduct, updateProduct, deleteProduct, filterProduct
 import { ModernAdvancedFilter } from '../components/ModernAdvancedFilter'
 import ModernProductCard from '../components/ModernProductCard'
 import { ProductCardGridSkeleton } from '../components/ProductCardSkeleton'
-import { API_URL } from '../config'
+import { getAssetUrl } from '../config'
+import BarcodeScanner from '../components/BarcodeScanner'
+import { useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 
 function Products() {
   const toast = useToast()
   const user = JSON.parse(localStorage.getItem('user') || '{}')
   const isAdmin = user.role === 'admin'
+  const navigate = useNavigate()
+  const location = useLocation()
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -27,8 +32,10 @@ function Products() {
   const [editingProduct, setEditingProduct] = useState(null)
   const [formData, setFormData] = useState({
     name: '',
+    sku: '',
     category: '',
     brand: '',
+    description: '',
     cost_price: '',
     selling_price: '',
     stock_quantity: '',
@@ -39,7 +46,7 @@ function Products() {
   const [deleteId, setDeleteId] = useState(null)
 
   const [searchFilters, setSearchFilters] = useState({
-    query: '',
+    query: new URLSearchParams(location.search).get('search') || '',
     categories: [],
     brands: [],
     minPrice: '',
@@ -50,6 +57,14 @@ function Products() {
     sortBy: 'created_at',
     sortOrder: 'desc'
   })
+
+  useEffect(() => {
+    const query = new URLSearchParams(location.search).get('search') || ''
+    if (query) {
+      setSearchFilters(prev => ({ ...prev, query }))
+      handleSearchApply({ ...searchFilters, query })
+    }
+  }, [location.search])
 
   // View mode: 'cards' (default) or 'table'
   const [viewMode, setViewMode] = useState('cards')
@@ -93,6 +108,12 @@ function Products() {
   useEffect(() => {
     fetchProducts()
   }, [page])
+
+  useEffect(() => {
+    if (!location.state?.openCreateProduct) return
+    setShowModal(true)
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+  }, [location.key, location.pathname, location.search, location.state, navigate])
 
   // Fetch distinct categories and brands once on mount
   useEffect(() => {
@@ -170,8 +191,10 @@ function Products() {
       setEditingProduct(product)
       setFormData({
         name: product.name,
+        sku: product.sku || '',
         category: product.category || '',
         brand: product.brand || '',
+        description: product.description || '',
         cost_price: product.cost_price,
         selling_price: product.selling_price,
         stock_quantity: product.stock_quantity,
@@ -185,8 +208,10 @@ function Products() {
       setEditingProduct(null)
       setFormData({
         name: '',
+        sku: '',
         category: '',
         brand: '',
+        description: '',
         cost_price: '',
         selling_price: '',
         stock_quantity: '',
@@ -242,7 +267,8 @@ function Products() {
 
   const handleSaveProduct = async () => {
     try {
-      if (!formData.name || !formData.cost_price || !formData.selling_price || !formData.stock_quantity) {
+      const requiredFields = ['name', 'cost_price', 'selling_price', 'stock_quantity']
+      if (requiredFields.some(field => String(formData[field]).trim() === '')) {
         toast.error('Please fill all required fields')
         return
       }
@@ -252,7 +278,7 @@ function Products() {
       // Prepare data with image if exists
       const submitData = new FormData()
       Object.keys(formData).forEach(key => {
-        if (formData[key] !== undefined && formData[key] !== null && formData[key] !== '') {
+        if (formData[key] !== undefined && formData[key] !== null && (key === 'description' || formData[key] !== '')) {
           submitData.append(key, formData[key])
         }
       })
@@ -277,7 +303,9 @@ function Products() {
       resetForm()
       fetchProducts()
     } catch (err) {
-      toast.error(editingProduct ? 'Failed to update product' : 'Failed to add product')
+      const message = err.response?.data?.message
+        || (editingProduct ? 'Failed to update product' : 'Failed to add product')
+      toast.error(message)
       console.error(err)
     } finally {
       setLoading(false)
@@ -287,8 +315,10 @@ function Products() {
   const resetForm = () => {
     setFormData({
       name: '',
+      sku: '',
       category: '',
       brand: '',
+      description: '',
       cost_price: '',
       selling_price: '',
       stock_quantity: '',
@@ -455,11 +485,7 @@ function Products() {
       key: 'image_url',
       label: 'Image',
       render: (value) => {
-        const imageUrl = value && value.startsWith('http')
-          ? value
-          : value
-            ? `${API_URL}${value}`
-            : null
+        const imageUrl = getAssetUrl(value)
         return (
           <div className="w-12 h-12 bg-gray-100 rounded-lg overflow-hidden flex items-center justify-center">
             {imageUrl ? (
@@ -478,12 +504,16 @@ function Products() {
     {
       key: 'cost_price',
       label: 'Cost',
-      render: (value) => `$${parseFloat(value).toFixed(2)}`
+      render: (value) => Number(value) > 0
+        ? `$${Number(value).toFixed(2)}`
+        : <span className="text-amber-700 font-medium">Not set</span>
     },
     {
       key: 'selling_price',
       label: 'Price',
-      render: (value) => `$${parseFloat(value).toFixed(2)}`
+      render: (value) => Number(value) > 0
+        ? `$${Number(value).toFixed(2)}`
+        : <span className="text-amber-700 font-medium">Not set</span>
     },
     {
       key: 'stock_quantity',
@@ -748,6 +778,7 @@ function Products() {
                           onEdit={handleEdit}
                           onDelete={handleDelete}
                           onViewDetails={handleViewDetails}
+                          onCheckCompetitivePricing={(product) => navigate(`/competitive-pricing/${product.id}`)}
                         />
                       </motion.div>
                     ))}
@@ -760,6 +791,11 @@ function Products() {
                     columns={productColumns}
                     data={products}
                     actions={[
+                      {
+                        label: 'Competitive Pricing',
+                        handler: (row) => navigate(`/competitive-pricing/${row.id}`),
+                        icon: Eye
+                      },
                       {
                         label: 'Edit',
                         handler: (row) => handleOpenModal(row),
@@ -861,6 +897,13 @@ function Products() {
               />
             </div>
             <div>
+              <label className="label">Product Code / SKU</label>
+              <input type="text" name="sku" className="input" placeholder="e.g., 8901234567890" value={formData.sku} onChange={handleFormChange} />
+              <div className="mt-2">
+                <BarcodeScanner onDetected={(code) => setFormData(current => ({ ...current, sku: code }))} />
+              </div>
+            </div>
+            <div>
               <label className="label">Category</label>
               <input
                 type="text"
@@ -882,6 +925,17 @@ function Products() {
                 onChange={handleFormChange}
               />
             </div>
+            <div className="md:col-span-2">
+              <label className="label">Description</label>
+              <textarea
+                name="description"
+                className="input min-h-20"
+                maxLength={2000}
+                placeholder="Describe product features or intended use"
+                value={formData.description}
+                onChange={handleFormChange}
+              />
+            </div>
 
             {/* Image Upload */}
             <div className="md:col-span-2">
@@ -890,7 +944,7 @@ function Products() {
                 {imagePreview || existingImage ? (
                   <div className="relative">
                     <img
-                      src={imagePreview || `${API_URL}${existingImage}`}
+                      src={imagePreview || getAssetUrl(existingImage)}
                       alt="Product preview"
                       className="max-h-48 mx-auto object-contain"
                     />
@@ -949,6 +1003,9 @@ function Products() {
                 value={formData.selling_price}
                 onChange={handleFormChange}
               />
+              <p className="mt-1 text-xs text-amber-700">
+                Enter a verified local price. Products without a selling price cannot be sold in POS.
+              </p>
             </div>
             <div>
               <label className="label">Stock Quantity *</label>

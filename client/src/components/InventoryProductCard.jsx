@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { motion } from 'framer-motion'
 import { Package, Calendar, AlertTriangle, Eye, Edit, Trash2 } from 'lucide-react'
-import { API_URL } from '../config'
+import { getAssetUrl } from '../config'
 
 // Memoized ProductCard to prevent unnecessary re-renders
 const InventoryProductCard = memo(function InventoryProductCard({
@@ -40,8 +40,7 @@ const InventoryProductCard = memo(function InventoryProductCard({
 
   // Construct image URL
   const getImageUrl = (imagePath) => {
-    if (!imagePath) return null
-    return imagePath.startsWith('http') ? imagePath : `${API_URL}${imagePath}`
+    return getAssetUrl(imagePath)
   }
 
   const imageUrl = getImageUrl(product.image_url)

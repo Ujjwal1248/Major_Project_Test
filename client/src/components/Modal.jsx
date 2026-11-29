@@ -45,9 +45,9 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', actions =
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 16 }}
             transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
-            className={`fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] ${SIZES[size]} z-50`}
+            className={`fixed inset-0 flex items-center justify-center p-4 z-50 pointer-events-none`}
           >
-            <div className="bg-white dark:bg-dark-card rounded-2xl shadow-2xl overflow-hidden border border-gray-100 dark:border-slate-700">
+            <div className={`pointer-events-auto bg-white dark:bg-dark-card rounded-2xl shadow-2xl overflow-hidden border border-gray-100 dark:border-slate-700 w-full ${SIZES[size]} max-h-[calc(100vh-2rem)] flex flex-col`}>
 
               {/* Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-slate-700">
@@ -62,7 +62,7 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', actions =
               </div>
 
               {/* Content */}
-              <div className="px-6 py-5 max-h-[70vh] overflow-y-auto custom-scrollbar">
+              <div className="px-6 py-5 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
                 {children}
               </div>
 

@@ -20,9 +20,9 @@ function Pick-Token($obj) {
   return $null
 }
 $loginBody = '{"email":"admin@example.com","password":"password123"}'
-$login5000 = Call-CurlJson "POST" "http://localhost:5000/api/auth/login" $null $loginBody
-$usedPort = 5000; $login = $login5000
-if ($login5000.status -ne "200") {
+$login5001 = Call-CurlJson "POST" "http://localhost:5001/api/auth/login" $null $loginBody
+$usedPort = 5001; $login = $login5001
+if ($login5001.status -ne "200") {
   $login3000 = Call-CurlJson "POST" "http://localhost:3000/api/auth/login" $null $loginBody
   if ($login3000.status -eq "200") { $usedPort = 3000; $login = $login3000 }
 }

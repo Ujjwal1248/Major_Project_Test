@@ -8,7 +8,8 @@ import {
   BarChart3,
   FileText,
   Users,
-  User
+  User,
+  ClipboardCheck
 } from 'lucide-react'
 
 function Sidebar() {
@@ -19,10 +20,11 @@ function Sidebar() {
     const baseItems = [
       { name: 'Dashboard', path: '/admin', icon: LayoutDashboard, roles: ['admin'] },
       { name: 'Staff Panel', path: '/staff', icon: Users, roles: ['admin', 'staff'] },
-      { name: 'Client Portal', path: '/client', icon: Package, roles: ['admin', 'staff', 'client'] },
+      { name: 'Client Portal', path: '/client', icon: Package, roles: ['customer'] },
       { name: 'Products', path: '/products', icon: Package, roles: ['admin', 'staff'] },
       { name: 'Sales', path: '/billing', icon: ShoppingCart, roles: ['admin', 'staff'] },
       { name: 'Billing', path: '/billing', icon: CreditCard, roles: ['admin', 'staff'] },
+      { name: 'Purchase Approvals', path: '/purchase-requests', icon: ClipboardCheck, roles: ['admin', 'staff'] },
       { name: 'Analytics', path: '/analytics', icon: BarChart3, roles: ['admin'] },
       { name: 'Reports', path: '/reports', icon: FileText, roles: ['admin'] },
       { name: 'Profile', path: '/profile', icon: User, roles: ['admin', 'staff', 'customer'] },
@@ -50,7 +52,7 @@ function Sidebar() {
             <span className="text-white font-bold">IS</span>
           </div>
           <div>
-            <h2 className="font-bold text-gray-900">IntelliStock</h2>
+            <h2 className="font-bold text-gray-900">Orvix</h2>
             <p className="text-xs text-gray-500 capitalize">{user.role} Panel</p>
           </div>
         </div>

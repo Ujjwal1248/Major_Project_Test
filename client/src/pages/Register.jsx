@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Mail, Lock, User, Eye, EyeOff, Zap, AlertCircle, Users, Briefcase } from 'lucide-react'
+import { Mail, Lock, User, Eye, EyeOff, AlertCircle, Users, Briefcase } from 'lucide-react'
 import { register } from '../api/authService'
 
 function Register() {
@@ -25,14 +25,14 @@ function Register() {
       label: 'Customer',
       description: 'Browse and purchase products',
       icon: Users,
-      color: 'from-blue-500 to-cyan-500'
+      color: 'from-primary-500 to-primary-700'
     },
     {
       id: 'staff',
       label: 'Staff',
       description: 'Manage inventory and sales',
       icon: Briefcase,
-      color: 'from-purple-500 to-pink-500'
+      color: 'from-primary-700 to-primary-500'
     }
   ]
 
@@ -134,11 +134,7 @@ function Register() {
   }
 
   return (
-    <div className="min-h-screen gradient-bg flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Decorative elements */}
-      <div className="absolute top-10 right-10 w-40 h-40 bg-white/10 rounded-full blur-3xl"></div>
-      <div className="absolute bottom-10 left-10 w-40 h-40 bg-white/10 rounded-full blur-3xl"></div>
-
+    <div className="orvix-register min-h-screen gradient-bg flex items-center justify-center p-4 relative overflow-hidden">
       <motion.div
         initial={{ opacity: 0, y: 30 }}
         animate={{ opacity: 1, y: 0 }}
@@ -152,11 +148,12 @@ function Register() {
           transition={{ delay: 0.1, duration: 0.4 }}
           className="text-center mb-8"
         >
-          <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-2xl">
-            <Zap className="w-7 h-7 text-indigo-600" />
-          </div>
-          <h1 className="text-4xl font-bold text-white mb-2">IntelliStock</h1>
-          <p className="text-white/80 text-sm">Create your account</p>
+          <img
+            src="/orvix-logo.png"
+            alt="Orvix — Smarter Stock. Stronger Business."
+            className="h-auto w-56 max-w-full mx-auto mb-6"
+          />
+          <p className="text-white/75 text-sm">Create your account</p>
         </motion.div>
 
         {/* Main Card */}
@@ -208,7 +205,7 @@ function Register() {
 
               <div className="text-center text-sm">
                 <span className="text-gray-600">Already have an account? </span>
-                <Link to="/login" className="text-indigo-600 hover:text-indigo-700 font-medium">
+                <Link to="/login" className="text-primary-700 hover:text-primary-800 font-medium">
                   Sign In
                 </Link>
               </div>
@@ -235,7 +232,7 @@ function Register() {
                 </motion.button>
               </div>
 
-              <div className="inline-block px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
+              <div className="inline-block px-3 py-1 rounded-full text-xs font-medium bg-primary-100 text-primary-700">
                 {selectedRole === 'customer' ? 'Customer Account' : 'Staff Account'}
               </div>
 
@@ -393,7 +390,7 @@ function Register() {
 
               <div className="text-center text-sm">
                 <span className="text-gray-600">Already have an account? </span>
-                <Link to="/login" className="text-indigo-600 hover:text-indigo-700 font-medium">
+                <Link to="/login" className="text-primary-700 hover:text-primary-800 font-medium">
                   Sign In
                 </Link>
               </div>
@@ -422,7 +419,7 @@ function Register() {
                   initial={{ width: 0 }}
                   animate={{ width: '100%' }}
                   transition={{ duration: 2 }}
-                  className="h-full bg-indigo-600"
+                  className="h-full bg-primary-600"
                 />
               </div>
             </motion.div>

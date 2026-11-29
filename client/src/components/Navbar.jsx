@@ -9,6 +9,7 @@ import {
   ChevronDown
 } from 'lucide-react'
 import api from '../api/axios'
+import { clearAuthToken } from '../api/authStorage'
 
 function Navbar() {
   const navigate = useNavigate()
@@ -37,7 +38,7 @@ function Navbar() {
   }
 
   const handleLogout = () => {
-    localStorage.removeItem('token')
+    clearAuthToken()
     localStorage.removeItem('user')
     navigate('/login')
   }
@@ -55,7 +56,7 @@ function Navbar() {
             <span className="text-white font-bold text-sm">IS</span>
           </div>
           <h1 className="text-xl font-bold bg-gradient-to-r from-primary-600 to-accent-600 bg-clip-text text-transparent">
-            IntelliStock
+            Orvix
           </h1>
         </div>
 

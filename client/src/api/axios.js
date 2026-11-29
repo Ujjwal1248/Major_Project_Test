@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { API_URL } from '../config'
+import { clearAuthToken, getAuthToken } from './authStorage'
 
 const api = axios.create({
   baseURL: API_URL
@@ -9,7 +10,7 @@ api.defaults.headers.common['Content-Type'] = 'application/json'
 
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token')
+    const token = getAuthToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -32,7 +33,7 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token')
+      clearAuthToken()
       localStorage.removeItem('user')
       window.location.href = '/login'
     }

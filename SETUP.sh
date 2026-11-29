@@ -32,7 +32,7 @@ DB_PORT=5432
 DB_NAME=intellistock_db
 
 # Server Configuration
-PORT=5000
+PORT=5001
 NODE_ENV=development
 
 # JWT Configuration
@@ -55,5 +55,6 @@ echo ""
 echo "Next steps:"
 echo "1. Make sure PostgreSQL is running"
 echo "2. Update DB credentials in server/.env"
-echo "3. Run migrations: npm run migrate"
-echo "4. Start server: npm run dev"
+echo "3. Initialize the database with db/schema.sql and db/add-shop-and-customers.sql"
+echo "4. Apply each SQL file in db/migrations/ with psql"
+echo "5. Start server: npm run dev"

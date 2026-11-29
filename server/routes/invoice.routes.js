@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const {
   createInvoice,
+  updateInvoice,
   getInvoice,
   getInvoices,
   getLowStockAlerts,
@@ -21,6 +22,14 @@ router.post(
   verifyToken,
   authorizeRoles("admin", "staff"),
   createInvoice
+);
+
+// Update an existing invoice and its inventory/sales ledger entries.
+router.put(
+  "/:invoiceId",
+  verifyToken,
+  authorizeRoles("admin", "staff"),
+  updateInvoice
 );
 
 // Get invoice by ID

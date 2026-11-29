@@ -17,9 +17,9 @@ function Home() {
       </div>
       
       <div className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-2xl font-bold text-gray-900 mb-4">Welcome to IntelliStock</h2>
+        <h2 className="text-2xl font-bold text-gray-900 mb-4">Welcome to Orvix</h2>
         <p className="text-gray-600 mb-4">
-          IntelliStock is your smart inventory management system. Use the navigation menu to:
+          Orvix is your AI-powered retail operations workspace. Use the navigation menu to:
         </p>
         <ul className="list-disc list-inside space-y-2 text-gray-600">
           <li>View and manage your product inventory</li>

@@ -1,9 +1,9 @@
 import api from './axios'
 
 export const getSales = async (page = 1, limit = 20, options = {}) => {
-  const { grouped = false } = options
+  const { grouped = false, sort = 'recent' } = options
   const response = await api.get('/sales', {
-    params: { page, limit, grouped }
+    params: { page, limit, grouped, sort }
   })
   return response.data
 }

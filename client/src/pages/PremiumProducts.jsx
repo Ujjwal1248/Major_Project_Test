@@ -10,7 +10,7 @@ import {
 } from '../components/Premium'
 import { useToast } from '../components/Toast'
 import { getProducts, deleteProduct } from '../api/productService'
-import { API_URL } from '../config'
+import { getAssetUrl } from '../config'
 
 function PremiumProducts() {
   const toast = useToast()
@@ -170,7 +170,7 @@ function PremiumProducts() {
                         <div className="relative overflow-hidden bg-gradient-to-br from-indigo-500/20 to-purple-500/20 h-48">
                           {product.image_url ? (
                             <img
-                              src={`${API_URL}${product.image_url}`}
+                              src={getAssetUrl(product.image_url)}
                               alt={product.name}
                               className="w-full h-full object-cover"
                             />
@@ -289,7 +289,7 @@ function PremiumProducts() {
                           <div className="w-24 h-24 rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center flex-shrink-0">
                             {product.image_url ? (
                               <img
-                                src={`${API_URL}${product.image_url}`}
+                                src={getAssetUrl(product.image_url)}
                                 alt={product.name}
                                 className="w-full h-full object-cover rounded-lg"
                               />

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Eye, EyeOff, Mail, Lock, Zap,
+  Eye, EyeOff, Mail, Lock,
   AlertCircle, ArrowRight, CheckCircle, Shield, TrendingUp, Package
 } from 'lucide-react'
 import { login } from '../api/authService'
@@ -19,6 +19,7 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [passwordResetNotice, setPasswordResetNotice] = useState('')
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -32,8 +33,7 @@ function Login() {
         setError('Please enter your password'); return
       }
 
-      const response = await login(formData.email, formData.password)
-      localStorage.setItem('token', response.token)
+      const response = await login(formData.email, formData.password, formData.rememberMe)
       localStorage.setItem('user', JSON.stringify(response.user))
 
       const role = response.user.role
@@ -53,28 +53,17 @@ function Login() {
   const fillDemo = () => setFormData({ email: 'admin@example.com', password: 'password123', rememberMe: true })
 
   return (
-    <div className="min-h-screen flex bg-gray-50 dark:bg-dark-bg">
+    <div className="orvix-login min-h-screen flex bg-gray-50 dark:bg-dark-bg">
 
       {/* ── Left Panel (branding) ── */}
-      <div className="hidden lg:flex lg:w-[45%] bg-gradient-to-br from-primary-700 via-primary-600 to-accent-600 flex-col justify-between p-12 relative overflow-hidden">
-        {/* Decorative orbs */}
-        <div className="absolute top-0 left-0 w-80 h-80 bg-white/5 rounded-full -mt-40 -ml-40 pointer-events-none" />
-        <div className="absolute bottom-0 right-0 w-96 h-96 bg-black/10 rounded-full -mb-48 -mr-48 pointer-events-none" />
-        <motion.div
-          animate={{ y: [0, -12, 0] }}
-          transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1/3 right-8 w-48 h-48 bg-white/5 rounded-3xl pointer-events-none"
-        />
-
+      <div className="orvix-login__brand hidden lg:flex lg:w-[45%] flex-col justify-between p-12 relative overflow-hidden">
         {/* Logo */}
         <div className="relative z-10">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-11 h-11 bg-white/20 backdrop-blur rounded-2xl flex items-center justify-center">
-              <Zap size={22} className="text-white" />
-            </div>
-            <span className="text-2xl font-bold text-white tracking-tight">IntelliStock</span>
-          </div>
-          <p className="text-primary-200 text-sm font-medium">Intelligent Inventory Management</p>
+          <img
+            src="/orvix-logo.png"
+            alt="Orvix — Smarter Stock. Stronger Business."
+            className="h-auto w-56 max-w-full"
+          />
         </div>
 
         {/* Main Hero Text */}
@@ -82,9 +71,9 @@ function Login() {
           <div>
             <h2 className="text-4xl font-bold text-white leading-tight">
               Take control of your
-              <span className="block text-primary-200">inventory today.</span>
+              <span className="block text-primary-300">inventory today.</span>
             </h2>
-            <p className="mt-4 text-primary-200 text-base leading-relaxed max-w-sm">
+            <p className="mt-4 text-gray-300/80 text-base leading-relaxed max-w-sm">
               Streamline operations, reduce waste, and grow revenue with AI-powered insights.
             </p>
           </div>
@@ -104,7 +93,7 @@ function Login() {
                 </div>
                 <div>
                   <p className="text-white font-semibold text-sm">{f.label}</p>
-                  <p className="text-primary-300 text-xs">{f.sub}</p>
+                  <p className="text-gray-400 text-xs">{f.sub}</p>
                 </div>
               </motion.div>
             ))}
@@ -113,7 +102,7 @@ function Login() {
 
         {/* Footer */}
         <p className="relative z-10 text-primary-300 text-xs">
-          © 2026 IntelliStock · SOC 2 Type II Certified
+          © 2026 Orvix · Retail intelligence platform
         </p>
       </div>
 
@@ -123,17 +112,11 @@ function Login() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }}
-          className="w-full max-w-md"
+          className="orvix-login__panel w-full max-w-md"
         >
           {/* Mobile Logo */}
-          <div className="flex items-center gap-3 mb-10 lg:hidden">
-            <div className="w-10 h-10 bg-primary-600 rounded-2xl flex items-center justify-center shadow-primary">
-              <Zap size={20} className="text-white" />
-            </div>
-            <div>
-              <p className="font-bold text-xl text-gray-900 dark:text-slate-100">IntelliStock</p>
-              <p className="text-xs text-gray-500 dark:text-slate-400">Inventory Management</p>
-            </div>
+          <div className="mb-10 lg:hidden">
+            <img src="/orvix-logo.png" alt="Orvix — Smarter Stock. Stronger Business." className="h-auto w-48" />
           </div>
 
           {/* Heading */}
@@ -224,10 +207,19 @@ function Login() {
                   Remember me
                 </span>
               </label>
-              <Link to="#" className="text-sm text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700">
+              <button
+                type="button"
+                onClick={() => setPasswordResetNotice('Password resets are managed by your administrator. Contact them to restore access.')}
+                className="text-sm text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700"
+              >
                 Forgot password?
-              </Link>
+              </button>
             </div>
+            {passwordResetNotice && (
+              <p role="status" className="text-xs leading-relaxed text-gray-500 dark:text-slate-400">
+                {passwordResetNotice}
+              </p>
+            )}
 
             {/* Submit */}
             <motion.button
@@ -264,7 +256,7 @@ function Login() {
           {/* Divider */}
           <div className="flex items-center gap-3 my-6">
             <div className="flex-1 h-px bg-gray-200 dark:bg-slate-700" />
-            <span className="text-xs text-gray-400 dark:text-slate-500">New to IntelliStock?</span>
+            <span className="text-xs text-gray-400 dark:text-slate-500">New to Orvix?</span>
             <div className="flex-1 h-px bg-gray-200 dark:bg-slate-700" />
           </div>
 

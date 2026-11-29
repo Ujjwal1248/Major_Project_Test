@@ -7,6 +7,8 @@ export function Table({
   onSort,
   sortKey,
   sortDir,
+  onRowClick,
+  actions = [],
   emptyMessage = 'No records found',
   emptyIcon,
   striped = false,
@@ -68,13 +70,14 @@ export function Table({
                   </th>
                 )
               })}
+              {actions.length > 0 && <th className="text-right">Actions</th>}
             </tr>
           </thead>
 
           <tbody>
             {displayData.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="text-center py-16">
+                <td colSpan={columns.length + (actions.length > 0 ? 1 : 0)} className="text-center py-16">
                   <div className="flex flex-col items-center gap-3">
                     {emptyIcon && (
                       <div className="w-12 h-12 bg-gray-100 dark:bg-slate-800 rounded-2xl flex items-center justify-center">
@@ -89,7 +92,8 @@ export function Table({
               displayData.map((row, rowIdx) => (
                 <tr
                   key={row.id ?? rowIdx}
-                  className={striped && rowIdx % 2 === 1 ? 'bg-gray-50/60 dark:bg-slate-800/30' : ''}
+                  onClick={() => onRowClick?.(row)}
+                  className={`${onRowClick ? 'cursor-pointer hover:bg-primary-50/40 dark:hover:bg-primary-950/20' : ''} ${striped && rowIdx % 2 === 1 ? 'bg-gray-50/60 dark:bg-slate-800/30' : ''}`}
                 >
                   {columns.map(col => (
                     <td key={col.key}>
@@ -98,6 +102,33 @@ export function Table({
                         : (row[col.key] ?? '—')}
                     </td>
                   ))}
+                  {actions.length > 0 && (
+                    <td className="whitespace-nowrap text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {actions.map(action => {
+                          const Icon = action.icon
+                          return (
+                            <button
+                              key={action.label}
+                              type="button"
+                              onClick={event => {
+                                event.stopPropagation()
+                                action.handler?.(row)
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                action.danger
+                                  ? 'text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30'
+                                  : 'text-gray-600 hover:bg-gray-100 dark:text-slate-300 dark:hover:bg-slate-700'
+                              } ${action.className || ''}`}
+                            >
+                              {Icon && <Icon size={14} />}
+                              {action.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))
             )}

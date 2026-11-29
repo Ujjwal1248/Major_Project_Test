@@ -1,4 +1,6 @@
-require("dotenv").config();
+const path = require("path");
+
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const express = require("express");
 const cors = require("cors");
@@ -20,6 +22,14 @@ const notificationRoutes = require("./routes/notification.routes");
 const auditRoutes = require("./routes/audit.routes");
 const shopRoutes = require("./routes/shop.routes");
 const invoiceRoutes = require("./routes/invoice.routes");
+const purchaseRequestRoutes = require("./routes/purchase-request.routes");
+const occasionRoutes = require("./routes/occasion.routes");
+const competitivePricingRoutes = require("./routes/competitive-pricing.routes");
+const purchasingRoutes = require("./routes/purchasing.routes");
+const businessAssistantRoutes = require("./routes/business-assistant.routes");
+const customerShoppingRoutes = require("./routes/customer-shopping.routes");
+const inventoryIntelligenceRoutes = require("./routes/inventory-intelligence.routes");
+const { runForecastWorker } = require("./controllers/forecast-jobs.controller");
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger');
 const app = express();
@@ -32,7 +42,7 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", "https://checkout.razorpay.com"],
       imgSrc: ["'self'", "data:", "https:"],
     },
   },
@@ -70,7 +80,7 @@ app.use(cors({
     }
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key']
 }));
 
@@ -84,11 +94,17 @@ app.use(compression());
 app.use(requestLogger);
 
 // ── Body Parsing ────────────────────────────────────────────────────────────
-app.use(express.json());
+app.use(express.json({
+  verify: (req, res, buffer) => {
+    if (req.originalUrl === '/api/purchase-requests/webhook') {
+      req.rawBody = Buffer.from(buffer);
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true }));
 
 // ── Static Files ────────────────────────────────────────────────────────────
-app.use('/uploads', express.static('uploads'));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 app.use("/api/auth", authRoutes);
@@ -103,6 +119,13 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/audit-logs", auditRoutes);
 app.use("/api/shop", shopRoutes);
 app.use("/api/invoices", invoiceRoutes);
+app.use("/api/purchase-requests", purchaseRequestRoutes);
+app.use("/api/occasions", occasionRoutes);
+app.use("/api/competitive-pricing", competitivePricingRoutes);
+app.use("/api/purchasing", purchasingRoutes);
+app.use("/api/business-assistant", businessAssistantRoutes);
+app.use("/api/customer-shopping", customerShoppingRoutes);
+app.use("/api/inventory-intelligence", inventoryIntelligenceRoutes);
 
 // ── Health check ─────────────────────────────────────────────────────────────
 app.get("/", (req, res) => {
@@ -166,6 +189,11 @@ app.use((err, req, res, next) => {
 
 // ── Demo Data Seeding ───────────────────────────────────────────────────────
 const seedDemoUsers = async () => {
+  if (process.env.NODE_ENV === 'production') {
+    logger.info('Skipping demo-user seeding in production');
+    return;
+  }
+
   try {
     const users = [
       { name: 'Admin', email: 'admin@example.com', password: 'password123', role: 'admin' },
@@ -218,6 +246,62 @@ const startServer = async () => {
   }
 
   try {
+    await pool.ensureInvoiceSalesSync();
+    logger.info('Invoice sales history synchronized successfully');
+  } catch (err) {
+    logger.error('Invoice sales history synchronization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureOccasionTables();
+    logger.info('Occasion calendar tables verified successfully');
+  } catch (err) {
+    logger.error('Occasion calendar initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureForecastTables();
+    logger.info('Forecast models, jobs, and results tables verified successfully');
+  } catch (err) {
+    logger.error('Forecast table initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensurePriceHistoryTable();
+    logger.info('Product price history table verified successfully');
+  } catch (err) {
+    logger.error('Product price history initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureCustomerPurchaseTables();
+    logger.info('Customer purchase request tables verified successfully');
+  } catch (err) {
+    logger.error('Customer purchase request table initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureSupplierPurchaseTables();
+    logger.info('Supplier and purchase order tables verified successfully');
+  } catch (err) {
+    logger.error('Purchasing table initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureInventoryIntelligenceTables();
+    logger.info('Inventory batch and return tables verified successfully');
+  } catch (err) {
+    logger.error('Inventory intelligence table initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureProductDescriptionColumn();
+    logger.info('Product descriptions verified successfully');
+  } catch (err) {
+    logger.error('Product description initialization failed', { error: err.message });
+  }
+
+  try {
     await seedDemoUsers();
     logger.info('Demo users seeded successfully');
   } catch (err) {
@@ -227,6 +311,13 @@ const startServer = async () => {
   app.listen(PORT, () => {
     logger.info(`Server running on port ${PORT}`);
   });
+
+  const forecastWorker = setInterval(() => {
+    runForecastWorker().catch((error) => {
+      logger.error('Forecast worker tick failed', { message: error.message });
+    });
+  }, Number(process.env.FORECAST_WORKER_INTERVAL_MS || 2000));
+  forecastWorker.unref();
 };
 
 startServer();

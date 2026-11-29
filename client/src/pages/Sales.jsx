@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import {
-  Plus, Check, DollarSign, ShoppingCart, Clock3,
-  TrendingUp, Search, ChevronLeft, ChevronRight as ChevronRightIcon
+  Plus, Check, DollarSign, ShoppingCart, Clock3, Printer, Pencil,
+  TrendingUp, Search, ChevronLeft, ChevronRight as ChevronRightIcon, ArrowDownUp
 } from 'lucide-react'
 import { Table } from '../components/Table'
 import { Modal } from '../components/Modal'
@@ -10,7 +10,6 @@ import { useToast } from '../components/Toast'
 import { getSales, createSale } from '../api/salesService'
 import { getProducts } from '../api/productService'
 import api from '../api/axios'
-import { ModernDashboardLayout } from '../components/ModernDashboardLayout'
 
 const fadeUp = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } }
 const stagger = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.06 } } }
@@ -24,21 +23,24 @@ function Sales() {
   const [totalPages, setTotalPages] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState('recent')
   const [showSaleModal, setShowSaleModal] = useState(false)
   const [saleFormData, setSaleFormData] = useState({ product_id: '', quantity: '' })
   const [creating, setCreating] = useState(false)
+  const [selectedBill, setSelectedBill] = useState(null)
+  const [billLoading, setBillLoading] = useState(false)
 
   const [stats, setStats] = useState({
     totalSales: 0, totalRevenue: 0, todaySales: 0, todayRevenue: 0
   })
 
-  useEffect(() => { fetchData() }, [page])
+  useEffect(() => { fetchData() }, [page, sort])
 
   const fetchData = async () => {
     try {
       setLoading(true)
       const [salesData, productsData, salesSummaryRes, todayOverviewRes] = await Promise.all([
-        getSales(page, 15, { grouped: true }),
+        getSales(page, 15, { grouped: true, sort }),
         getProducts(1, 100),
         api.get('/dashboard/sales-summary').catch(() => ({ data: {} })),
         api.get('/dashboard/inventory-overview', { params: { period: 'today' } }).catch(() => ({ data: {} }))
@@ -71,6 +73,7 @@ function Sales() {
       toast.error('Please select a product and quantity')
       return
     }
+
     try {
       setCreating(true)
       await createSale(saleFormData.product_id, saleFormData.quantity)
@@ -83,16 +86,48 @@ function Sales() {
     } finally {
       setCreating(false)
     }
+
+  }
+
+  const openBill = async (sale) => {
+    setBillLoading(true)
+    try {
+      if (sale.invoice_id) {
+        const response = await api.get(`/invoices/${sale.invoice_id}`)
+        setSelectedBill({ ...response.data.invoice, bill_id: sale.bill_id })
+      } else {
+        setSelectedBill({ ...sale, items: [{ product_name: sale.product_name, quantity: sale.quantity, total: sale.total_amount }] })
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not load bill details')
+    } finally {
+      setBillLoading(false)
+    }
+  }
+
+  const printBill = () => {
+    if (!selectedBill) return
+    const items = (selectedBill.items || []).map(item =>
+      `<tr><td>${item.product_name || 'Product'}</td><td>${item.quantity}</td><td>₹${Number(item.total || item.total_amount || 0).toFixed(2)}</td></tr>`
+    ).join('')
+    const printWindow = window.open('', '_blank', 'width=800,height=700')
+    if (!printWindow) return
+    printWindow.document.write(`<html><head><title>${selectedBill.invoice_number || selectedBill.bill_id}</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#18211d}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{text-align:left;padding:10px;border-bottom:1px solid #ddd}h1{margin-bottom:4px}.total{text-align:right;font-size:20px;font-weight:bold;margin-top:24px}</style></head><body><h1>Orvix</h1><p>Bill: ${selectedBill.invoice_number || selectedBill.bill_id}</p><p>Customer: ${selectedBill.customer?.name || selectedBill.customer_name || 'Walk-in customer'}</p><table><thead><tr><th>Product</th><th>Qty</th><th>Amount</th></tr></thead><tbody>${items}</tbody></table><p class="total">Total: ₹${Number(selectedBill.total || selectedBill.total_amount || 0).toFixed(2)}</p><script>window.print();window.close();</script></body></html>`)
+    printWindow.document.close()
   }
 
   const salesColumns = [
     {
-      key: 'transaction_id', label: 'Bill ID', width: '140px',
+      key: 'bill_id', label: 'Bill ID', width: '180px',
       render: (v) => (
         <span className="font-mono text-xs font-semibold text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-950/50 px-2 py-1 rounded-lg">
           {v || 'N/A'}
         </span>
       )
+    },
+    {
+      key: 'customer_name', label: 'Customer',
+      render: (v) => <span className="text-sm text-gray-700 dark:text-slate-300">{v || 'Walk-in customer'}</span>
     },
     {
       key: 'line_items', label: 'Items',
@@ -132,12 +167,13 @@ function Sales() {
   const filteredSales = search.trim()
     ? sales.filter(s =>
         (s.product_name || '').toLowerCase().includes(search.toLowerCase()) ||
-        (s.transaction_id || '').toLowerCase().includes(search.toLowerCase())
+        (s.bill_id || '').toLowerCase().includes(search.toLowerCase()) ||
+        (s.customer_name || '').toLowerCase().includes(search.toLowerCase())
       )
     : sales
 
   return (
-    <ModernDashboardLayout>
+    <>
       <motion.div variants={stagger} initial="hidden" animate="show" className="space-y-8">
 
         {/* ── Header ── */}
@@ -229,6 +265,16 @@ function Sales() {
                 className="input pl-8 text-xs py-2"
               />
             </div>
+            <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-slate-300">
+              <ArrowDownUp size={14} className="text-gray-400" />
+              <span className="sr-only">Sort sales</span>
+              <select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1) }} className="input py-2 text-xs">
+                <option value="recent">Recent first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="highest">Highest amount</option>
+                <option value="lowest">Lowest amount</option>
+              </select>
+            </label>
           </div>
 
           {/* Table Body */}
@@ -245,6 +291,7 @@ function Sales() {
               data={filteredSales}
               emptyMessage="No sales recorded yet"
               emptyIcon={<ShoppingCart size={22} className="text-gray-400" />}
+              onRowClick={openBill}
             />
           )}
 
@@ -274,6 +321,37 @@ function Sales() {
             </div>
           )}
         </motion.div>
+
+        <Modal isOpen={Boolean(selectedBill)} onClose={() => setSelectedBill(null)} title="Bill details" size="lg">
+          {billLoading ? (
+            <div className="flex justify-center py-10"><div className="spinner w-7 h-7" /></div>
+          ) : selectedBill && (
+            <div className="space-y-5">
+              <div className="flex items-start justify-between gap-4 border-b border-gray-100 dark:border-slate-700 pb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-gray-400">Bill ID</p>
+                  <p className="font-mono font-semibold text-primary-700 dark:text-primary-300">{selectedBill.invoice_number || selectedBill.bill_id}</p>
+                  <p className="text-sm text-gray-500 mt-1">{selectedBill.customer?.name || selectedBill.customer_name || 'Walk-in customer'}</p>
+                </div>
+                <p className="text-xs text-gray-500">{new Date(selectedBill.created_at || selectedBill.sale_date).toLocaleString('en-IN')}</p>
+              </div>
+              <div className="table-wrapper">
+                <table className="data-table">
+                  <thead><tr><th>Product</th><th>Qty</th><th>Amount</th></tr></thead>
+                  <tbody>{(selectedBill.items || []).map((item, index) => <tr key={`${item.product_id || item.product_name}-${index}`}><td>{item.product_name}</td><td>{item.quantity}</td><td>₹{Number(item.total || item.total_amount || 0).toFixed(2)}</td></tr>)}</tbody>
+                </table>
+              </div>
+              <div className="flex items-center justify-between border-t border-gray-100 dark:border-slate-700 pt-4">
+                <span className="text-sm text-gray-500">Payment: {selectedBill.payment_method || 'cash'}</span>
+                <strong className="text-xl">₹{Number(selectedBill.total || selectedBill.total_amount || 0).toFixed(2)}</strong>
+              </div>
+              <div className="flex justify-end gap-3">
+                <button className="btn-secondary" onClick={printBill}><Printer size={15} /> Print bill</button>
+                <button className="btn-primary" onClick={() => window.location.assign(`/billing${selectedBill.id ? `?modifyInvoice=${selectedBill.id}` : ''}`)}><Pencil size={15} /> Modify in POS</button>
+              </div>
+            </div>
+          )}
+        </Modal>
 
       </motion.div>
 
@@ -329,7 +407,7 @@ function Sales() {
           </div>
         </div>
       </Modal>
-    </ModernDashboardLayout>
+    </>
   )
 }
 

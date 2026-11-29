@@ -7,19 +7,25 @@ import StaffDashboard from './pages/StaffDashboard'
 import ClientDashboard from './pages/ClientDashboard'
 import ModernBilling from './pages/ModernBilling'
 import Sales from './pages/Sales'
+import PurchaseApproval from './pages/PurchaseApproval'
 import Products from './pages/Products'
 import Inventory from './pages/Inventory'
+import InventoryIntelligence from './pages/InventoryIntelligence'
 import Analytics from './pages/Analytics'
 import Reports from './pages/Reports'
 import Profile from './pages/Profile'
 import CompanyProfile from './pages/CompanyProfile'
+import CompetitivePricing from './pages/CompetitivePricing'
+import Purchasing from './pages/Purchasing'
+import BusinessAssistant from './pages/BusinessAssistant'
 import { ModernDashboardLayout } from './components/ModernDashboardLayout'
 import { ToastContainer } from './components/Toast'
+import { getAuthToken } from './api/authStorage'
 import './App.css'
 
 // Protected Route Component
 const ProtectedRoute = ({ children, allowedRoles = [] }) => {
-  const token = localStorage.getItem('token')
+  const token = getAuthToken()
   const user = JSON.parse(localStorage.getItem('user') || '{}')
 
   if (!token) {
@@ -88,12 +94,26 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/inventory-intelligence"
+              element={
+                <ProtectedRoute allowedRoles={['admin', 'staff']}>
+                  <ModernDashboardLayout>
+                    <InventoryIntelligence />
+                  </ModernDashboardLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route path="/competitive-pricing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><CompetitivePricing /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/competitive-pricing/:productId" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><CompetitivePricing /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/purchasing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><Purchasing /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/business-assistant" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><BusinessAssistant /></ModernDashboardLayout></ProtectedRoute>} />
 
             {/* Client Routes */}
             <Route
               path="/client"
               element={
-                <ProtectedRoute allowedRoles={['admin', 'staff', 'customer']}>
+                <ProtectedRoute allowedRoles={['customer']}>
                   <ModernDashboardLayout>
                     <ClientDashboard />
                   </ModernDashboardLayout>
@@ -115,10 +135,24 @@ function App() {
 
             {/* Sales History */}
             <Route
+              path="/purchase-requests"
+              element={
+                <ProtectedRoute allowedRoles={['admin', 'staff']}>
+                  <ModernDashboardLayout>
+                    <PurchaseApproval />
+                  </ModernDashboardLayout>
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Sales History */}
+            <Route
               path="/sales"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <Sales />
+                  <ModernDashboardLayout>
+                    <Sales />
+                  </ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />

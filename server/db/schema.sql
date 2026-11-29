@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS products (
   sku VARCHAR(100) UNIQUE,
   category VARCHAR(100),
   brand VARCHAR(100),
+  description TEXT NOT NULL DEFAULT '',
   cost_price DECIMAL(10, 2) NOT NULL CHECK (cost_price >= 0),
   selling_price DECIMAL(10, 2) NOT NULL CHECK (selling_price >= 0),
   discount_percentage DECIMAL(5, 2) DEFAULT 0 CHECK (discount_percentage >= 0 AND discount_percentage <= 100),

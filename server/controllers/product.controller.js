@@ -7,17 +7,23 @@ const SEARCH_DEFAULT_LIMIT = 100;
 const SEARCH_MAX_LIMIT = 500;
 const FILTER_DEFAULT_LIMIT = 20;
 const FILTER_MAX_LIMIT = 100;
+const MAX_STOCK_QUANTITY = 2147483647;
 const logger = require("../utils/logger");
 const { sanitizeProductData } = require("../utils/sanitize");
 const { getCache, setCache, delPattern } = require("../utils/cache");
+const { changeProductStock, createBatch, isValidDateOnly } = require("../utils/inventory-batches");
 
 // ── Add Product ───────────────────────────────────────────────────────────────
 const addProduct = async (req, res) => {
+  const client = await pool.connect();
+  let transactionStarted = false;
   try {
-    const {
+    let {
       name,
+      sku,
       category,
       brand,
+      description,
       cost_price,
       selling_price,
       stock_quantity,
@@ -27,10 +33,11 @@ const addProduct = async (req, res) => {
     } = req.body;
 
     // Sanitize text fields to prevent XSS
-    const sanitized = sanitizeProductData({ name, category, brand });
+    const sanitized = sanitizeProductData({ name, category, brand, description });
     name = sanitized.name;
     category = sanitized.category;
     brand = sanitized.brand;
+    description = sanitized.description || '';
 
     let finalImageUrl = image_url || null;
 
@@ -50,13 +57,30 @@ const addProduct = async (req, res) => {
       return res.status(400).json({ message: "Prices and stock quantity must be non-negative" });
     }
 
-    const result = await pool.query(
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const result = await client.query(
       `INSERT INTO products
-       (name, category, brand, cost_price, selling_price, stock_quantity, expiry_date, image_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (name, sku, category, brand, description, cost_price, selling_price, stock_quantity, expiry_date, image_url)
+       VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
-      [name, category, brand, cost_price, selling_price, stock_quantity, expiry_date || null, finalImageUrl]
+      [name, sku?.trim() || '', category, brand, description, cost_price, selling_price, stock_quantity, expiry_date || null, finalImageUrl]
     );
+    if (Number(stock_quantity) > 0) {
+      await createBatch(client, {
+        productId: result.rows[0].id,
+        quantity: Number(stock_quantity),
+        unitCost: Number(cost_price),
+        expiryDate: expiry_date || null,
+        source: 'opening_balance',
+        createdBy: req.user?.id,
+        referenceType: 'product',
+        referenceId: result.rows[0].id,
+        movementType: 'opening_balance'
+      });
+    }
+    await client.query('COMMIT');
+    transactionStarted = false;
 
     // Invalidate caches after product creation
     await delPattern('products:*');
@@ -66,19 +90,31 @@ const addProduct = async (req, res) => {
     res.status(201).json({ success: true, message: "Product added successfully", product: result.rows[0] });
 
   } catch (error) {
+    if (transactionStarted) await client.query('ROLLBACK');
     logger.error("addProduct:", error.message);
+    if (error.code === '23505' && error.constraint?.includes('sku')) {
+      return res.status(409).json({ success: false, message: "A product with this SKU already exists" });
+    }
     res.status(500).json({ success: false, message: "Server error", error: process.env.NODE_ENV === 'development' ? error.message : undefined });
+  } finally {
+    client.release();
   }
 };
 
 // ── Update Product ───────────────────────────────────────────────────────────────
 const updateProduct = async (req, res) => {
+  const client = await pool.connect();
+  let transactionStarted = false;
+  let oldImageUrl = null;
+  let finalImageUrl = null;
   try {
     const { id } = req.params;
     let {
       name,
+      sku,
       category,
       brand,
+      description,
       cost_price,
       selling_price,
       stock_quantity,
@@ -88,17 +124,25 @@ const updateProduct = async (req, res) => {
     } = req.body;
 
     // Sanitize text fields to prevent XSS
-    const sanitized = sanitizeProductData({ name, category, brand });
+    const sanitized = sanitizeProductData({ name, category, brand, description });
     name = sanitized.name;
     category = sanitized.category;
     brand = sanitized.brand;
 
-    // Fetch existing product to check for old image
-    const existingProduct = await pool.query('SELECT image_url FROM products WHERE id=$1', [id]);
-    const oldImageUrl = existingProduct.rows[0]?.image_url;
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const existingResult = await client.query('SELECT * FROM products WHERE id=$1 FOR UPDATE', [id]);
+    if (!existingResult.rows[0]) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+    const existingProduct = existingResult.rows[0];
+    oldImageUrl = existingProduct.image_url;
+    description = sanitized.description ?? existingProduct.description ?? '';
 
     // Determine final image URL
-    let finalImageUrl = oldImageUrl; // Start with existing
+    finalImageUrl = oldImageUrl; // Start with existing
 
     if (delete_existing_image === 'true') {
       // Explicitly delete image
@@ -113,23 +157,44 @@ const updateProduct = async (req, res) => {
     // else: keep existing (finalImageUrl already = oldImageUrl)
 
     if (!name || cost_price == null || selling_price == null || stock_quantity == null) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
       return res.status(400).json({
         message: "name, cost_price, selling_price, and stock_quantity are required"
       });
     }
 
     if (selling_price < 0 || cost_price < 0 || stock_quantity < 0) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
       return res.status(400).json({ message: "Prices and stock quantity must be non-negative" });
     }
 
-    const result = await pool.query(
-      `UPDATE products SET name=$1, category=$2, brand=$3, cost_price=$4, selling_price=$5, stock_quantity=$6, expiry_date=$7, image_url=$8, updated_at=NOW() WHERE id=$9 RETURNING *`,
-      [name, category, brand, cost_price, selling_price, stock_quantity, expiry_date || null, finalImageUrl, id]
+    const targetStock = Number(stock_quantity);
+    const stockDelta = targetStock - Number(existingProduct.stock_quantity);
+    await changeProductStock(client, {
+      productId: Number(id),
+      delta: stockDelta,
+      currentCost: Number(cost_price),
+      expiryDate: expiry_date || null,
+      createdBy: req.user?.id,
+      reason: 'Product stock edited'
+    });
+
+    const result = await client.query(
+      `UPDATE products SET name=$1, sku=NULLIF($2, ''), category=$3, brand=$4, description=$5, cost_price=$6, selling_price=$7, stock_quantity=$8, expiry_date=$9, image_url=$10, updated_at=NOW() WHERE id=$11 RETURNING *`,
+      [name, sku?.trim() || '', category, brand, description, cost_price, selling_price, targetStock, expiry_date || null, finalImageUrl, id]
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ success: false, message: "Product not found" });
+    if (existingProduct.expiry_date !== (expiry_date || null)) {
+      await client.query(
+        `UPDATE inventory_batches SET expiry_date = $1
+         WHERE product_id = $2 AND source = 'opening_balance' AND quantity_remaining > 0`,
+        [expiry_date || null, id]
+      );
     }
+    await client.query('COMMIT');
+    transactionStarted = false;
 
     // Delete old image file asynchronously if it exists and we're replacing/removing it
     if (oldImageUrl && oldImageUrl !== finalImageUrl) {
@@ -154,8 +219,135 @@ const updateProduct = async (req, res) => {
     res.status(200).json({ success: true, message: "Product updated successfully", product: result.rows[0] });
 
   } catch (error) {
+    if (transactionStarted) await client.query('ROLLBACK');
     logger.error("updateProduct:", error.message);
-    res.status(500).json({ success: false, message: "Server error", error: process.env.NODE_ENV === 'development' ? error.message : undefined });
+    if (error.code === '23505' && error.constraint?.includes('sku')) {
+      return res.status(409).json({ success: false, message: "A product with this SKU already exists" });
+    }
+    res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : "Server error",
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  } finally {
+    client.release();
+  }
+};
+
+const updateProductStock = async (req, res) => {
+  const productId = Number(req.params.id);
+  const {
+    stock_quantity: stockQuantity,
+    expected_stock: expectedStock,
+    expiry_date: expiryDate,
+    unit_cost: unitCost
+  } = req.body || {};
+  if (!Number.isSafeInteger(productId) || productId <= 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Provide a valid product ID'
+    });
+  }
+  if (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > MAX_STOCK_QUANTITY) {
+    return res.status(400).json({
+      success: false,
+      message: 'stock_quantity must be a non-negative integer within the supported range'
+    });
+  }
+  if (!Number.isSafeInteger(expectedStock) || expectedStock < 0 || expectedStock > MAX_STOCK_QUANTITY) {
+    return res.status(400).json({
+      success: false,
+      message: 'expected_stock must be a non-negative integer within the supported range'
+    });
+  }
+  if (!isValidDateOnly(expiryDate)) {
+    return res.status(400).json({
+      success: false,
+      message: 'expiry_date must be a valid YYYY-MM-DD date'
+    });
+  }
+  if (unitCost != null && (!Number.isFinite(Number(unitCost)) || Number(unitCost) < 0)) {
+    return res.status(400).json({
+      success: false,
+      message: 'unit_cost must be a non-negative number'
+    });
+  }
+  if (req.body?.reason != null && (typeof req.body.reason !== 'string' || req.body.reason.length > 500)) {
+    return res.status(400).json({
+      success: false,
+      message: 'reason must be a string of at most 500 characters'
+    });
+  }
+
+  const client = await pool.connect();
+  let transactionStarted = false;
+  try {
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const current = await client.query(
+      'SELECT id, name, stock_quantity, cost_price, expiry_date, reorder_level FROM products WHERE id = $1 AND is_active = TRUE FOR UPDATE',
+      [productId]
+    );
+    if (!current.rows[0]) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ success: false, message: 'Active product not found' });
+    }
+    if (Number(current.rows[0].stock_quantity) !== expectedStock) {
+      const currentQuantity = Number(current.rows[0].stock_quantity);
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({
+        success: false,
+        message: 'Stock changed since this recommendation was generated. Review the current quantity and try again.',
+        current_stock: currentQuantity
+      });
+    }
+    const delta = stockQuantity - expectedStock;
+    await changeProductStock(client, {
+      productId,
+      delta,
+      currentCost: unitCost == null ? Number(current.rows[0].cost_price) : Number(unitCost),
+      expiryDate: expiryDate || current.rows[0].expiry_date,
+      createdBy: req.user?.id,
+      reason: req.body?.reason?.trim() || 'Inventory stock adjustment'
+    });
+    const result = await client.query(
+      `UPDATE products SET stock_quantity = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2 AND stock_quantity = $3
+       RETURNING id, name, stock_quantity, reorder_level`,
+      [stockQuantity, productId, expectedStock]
+    );
+    if (!result.rows.length) {
+      const currentQuantity = Number(current.rows[0].stock_quantity);
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({
+        success: false,
+        message: 'Stock changed before the adjustment was saved. Review the current quantity and try again.',
+        current_stock: currentQuantity
+      });
+    }
+    await client.query('COMMIT');
+    transactionStarted = false;
+
+    await delPattern('products:*');
+    await delPattern('products:metadata');
+    await delPattern('dashboard:stats');
+    return res.json({
+      success: true,
+      message: 'Stock updated successfully',
+      product: result.rows[0]
+    });
+  } catch (error) {
+    if (transactionStarted) await client.query('ROLLBACK');
+    logger.error('updateProductStock error', { message: error.message, stack: error.stack });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : 'Could not update product stock'
+    });
+  } finally {
+    client.release();
   }
 };
 
@@ -163,6 +355,22 @@ const updateProduct = async (req, res) => {
 const deleteProduct = async (req, res) => {
   try {
     const { id } = req.params;
+
+    const openPurchaseOrder = await pool.query(
+      `SELECT 1
+       FROM purchase_order_items poi
+       JOIN purchase_orders po ON po.id = poi.purchase_order_id
+       WHERE poi.product_id = $1
+         AND po.status IN ('draft', 'pending', 'approved', 'partially_received')
+       LIMIT 1`,
+      [id]
+    );
+    if (openPurchaseOrder.rows.length) {
+      return res.status(409).json({
+        success: false,
+        message: 'Product is on an open purchase order and cannot be deleted until that order is closed'
+      });
+    }
 
     // First, delete the image file asynchronously if exists
     const product = await pool.query('SELECT image_url FROM products WHERE id=$1', [id]);
@@ -287,7 +495,7 @@ const getProducts = async (req, res) => {
 
     const [dataResult, countResult] = await Promise.all([
       pool.query(
-        "SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+        "SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2",
         [limit, offset]
       ),
       pool.query("SELECT COUNT(*) FROM products WHERE is_active = TRUE")
@@ -619,7 +827,10 @@ const uploadProductsCSV = async (req, res) => {
           exceededLimit = true;
           return;
         }
-        results.push({ ...data, rowNumber });
+        const normalized = Object.fromEntries(
+          Object.entries(data).map(([key, value]) => [key.trim().toLowerCase(), value])
+        );
+        results.push({ ...normalized, rowNumber });
       })
       .on('end', async () => {
         try {
@@ -681,8 +892,8 @@ const uploadProductsCSV = async (req, res) => {
                 continue;
               }
               
-              if (isNaN(sellingNum) || sellingNum < 0) {
-                validationErrors.push({ row: rowNumber, reason: 'Selling price must be a valid non-negative number' });
+              if (isNaN(sellingNum) || sellingNum <= 0) {
+                validationErrors.push({ row: rowNumber, reason: 'Selling price must be greater than zero' });
                 continue;
               }
               
@@ -692,8 +903,8 @@ const uploadProductsCSV = async (req, res) => {
               // Format 1: User provided single price
               const productPrice = parseFloat(price);
               
-              if (isNaN(productPrice) || productPrice < 0) {
-                validationErrors.push({ row: rowNumber, reason: 'Price must be a non-negative number' });
+              if (isNaN(productPrice) || productPrice <= 0) {
+                validationErrors.push({ row: rowNumber, reason: 'Price must be greater than zero' });
                 continue;
               }
               
@@ -783,7 +994,7 @@ const uploadProductsCSV = async (req, res) => {
               p.cost_price,
               p.selling_price,
               p.stock_quantity,
-              null, // expiry_date
+              p.expiry_date,
               null  // image_url
             ]);
 
@@ -798,16 +1009,37 @@ const uploadProductsCSV = async (req, res) => {
             const insertQuery = `
               INSERT INTO products (name, sku, category, brand, cost_price, selling_price, stock_quantity, expiry_date, image_url)
               VALUES ${placeholders}
-              RETURNING id
+              RETURNING id, sku
             `;
 
+            const client = await pool.connect();
             try {
-              const insertResult = await pool.query(insertQuery, flatValues);
+              await client.query('BEGIN');
+              const insertResult = await client.query(insertQuery, flatValues);
+              const insertedBySku = new Map(insertResult.rows.map((row) => [row.sku, row.id]));
+              for (const product of newProducts) {
+                if (product.stock_quantity <= 0) continue;
+                await createBatch(client, {
+                  productId: insertedBySku.get(product.sku),
+                  quantity: product.stock_quantity,
+                  unitCost: product.cost_price,
+                  expiryDate: product.expiry_date,
+                  source: 'opening_balance',
+                  createdBy: req.user?.id,
+                  referenceType: 'product',
+                  referenceId: insertedBySku.get(product.sku),
+                  movementType: 'opening_balance'
+                });
+              }
+              await client.query('COMMIT');
               insertedCount = insertResult.rows.length;
               logger.debug(`[CSV UPLOAD] Successfully inserted ${insertedCount} products out of ${newProducts.length} attempted`);
             } catch (insertError) {
+              await client.query('ROLLBACK');
               logger.error('[CSV UPLOAD] Insert error:', insertError.message);
               throw insertError;
+            } finally {
+              client.release();
             }
           }
 
@@ -889,6 +1121,7 @@ const getProductMetadata = async (req, res) => {
 module.exports = {
   addProduct,
   updateProduct,
+  updateProductStock,
   deleteProduct,
   getProducts,
   searchProducts,

@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useNavigate } from 'react-router-dom'
 import {
   Search,
   Plus,
@@ -14,26 +15,40 @@ import {
   ShoppingCart,
   Package,
   X,
-  TrendingUp
+  TrendingUp,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react'
 import { ModernCard } from '../components/ModernDashboardLayout'
 import { useToast } from '../components/Toast'
 import api from '../api/axios'
 import { getShopDetails } from '../api/shopService'
-import { API_URL } from '../config'
+import { getAssetUrl } from '../config'
+import BarcodeScanner from '../components/BarcodeScanner'
+
+const DISCOUNT_CODES = {
+  SAVE10: { type: 'percent', value: 10 },
+  SAVE20: { type: 'percent', value: 20 },
+  FLAT50: { type: 'amount', value: 50 },
+  WELCOME: { type: 'percent', value: 15 }
+}
+const PRODUCT_API_PAGE_SIZE = 500
+const POS_PRODUCT_PAGE_SIZE = 50
 
 function ModernBilling() {
   const toast = useToast()
+  const navigate = useNavigate()
   const [products, setProducts] = useState([])
   const [allProducts, setAllProducts] = useState([])
+  const [currentPage, setCurrentPage] = useState(1)
   const [cart, setCart] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [loading, setLoading] = useState(true)
+  const [checkoutLoading, setCheckoutLoading] = useState(false)
 
   // Payment & Discount
   const [paymentMethod, setPaymentMethod] = useState('cash')
   const [discountCode, setDiscountCode] = useState('')
-  const [discountAmount, setDiscountAmount] = useState(0)
   const [appliedDiscount, setAppliedDiscount] = useState(null)
 
   // Receipt & History
@@ -43,6 +58,10 @@ function ModernBilling() {
   const [transactions, setTransactions] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [shopDetails, setShopDetails] = useState(null)
+  const [modifiedInvoiceId, setModifiedInvoiceId] = useState('')
+  const [invoiceOriginalQuantities, setInvoiceOriginalQuantities] = useState({})
+  const [preservedDiscountAmount, setPreservedDiscountAmount] = useState(0)
+  const modifyLoaded = useRef(false)
 
   const [invoiceForm, setInvoiceForm] = useState({
     billToName: '',
@@ -55,6 +74,57 @@ function ModernBilling() {
     fetchProducts()
     fetchShopProfile()
   }, [])
+
+  useEffect(() => {
+    const invoiceId = new URLSearchParams(window.location.search).get('modifyInvoice')
+    if (!invoiceId || loading || modifyLoaded.current || allProducts.length === 0) return
+
+    modifyLoaded.current = true
+    const loadInvoiceForModification = async () => {
+      try {
+        const response = await api.get(`/invoices/${invoiceId}`)
+        const invoice = response.data.invoice
+        const sourceItems = invoice.items || []
+        const missingProducts = sourceItems.filter(item =>
+          !allProducts.some(candidate => candidate.id === item.product_id)
+        )
+        if (sourceItems.length === 0 || missingProducts.length > 0) {
+          toast.error('One or more products from this invoice are no longer available')
+          return
+        }
+
+        const originalQuantities = {}
+        sourceItems.forEach(item => {
+          originalQuantities[item.product_id] =
+            (originalQuantities[item.product_id] || 0) + Number(item.quantity)
+        })
+        const invoiceItems = sourceItems.map(item => {
+          const product = allProducts.find(candidate => candidate.id === item.product_id)
+          return { ...product, quantity: Number(item.quantity), selling_price: Number(item.rate) }
+        })
+
+        setCart(invoiceItems)
+        setInvoiceOriginalQuantities(originalQuantities)
+        setModifiedInvoiceId(String(invoice.id))
+        setPaymentMethod(invoice.payment_method || 'cash')
+        setAppliedDiscount(null)
+        setDiscountCode('')
+        setPreservedDiscountAmount(Number(invoice.discount) || 0)
+        setInvoiceForm(current => ({
+          ...current,
+          billToName: invoice.customer?.name || '',
+          billToPhone: invoice.customer?.mobile_number || invoice.customer?.phone || '',
+          billToEmail: invoice.customer?.email || '',
+          notes: invoice.notes || current.notes
+        }))
+        toast.info('Existing bill loaded. Checkout will update this bill.')
+      } catch (error) {
+        toast.error(error.response?.data?.message || 'Could not load invoice for modification')
+      }
+    }
+
+    loadInvoiceForModification()
+  }, [allProducts, loading, toast])
 
   const generateTransactionId = () => `BILL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
 
@@ -73,44 +143,37 @@ function ModernBilling() {
     }
   }
 
-  // Debounced search
   useEffect(() => {
-    if (!searchTerm.trim()) {
-      setProducts(allProducts.filter(p => p.stock_quantity > 0))
-      return
-    }
-
-    const searchTimeout = setTimeout(async () => {
-      try {
-        const response = await api.get('/products/search/query', {
-          params: { q: searchTerm, limit: 500 }
-        })
-        const filtered = (response.data.products || []).filter(p => p.stock_quantity > 0)
-        setProducts(filtered)
-      } catch (error) {
-        console.error('Search error:', error)
-        const clientFiltered = allProducts.filter(product => {
-          const searchLower = searchTerm.toLowerCase().trim()
-          const matchesName = product.name.toLowerCase().includes(searchLower)
-          const matchesSKU = product.sku && product.sku.toLowerCase().includes(searchLower)
-          const matchesCategory = product.category && product.category.toLowerCase().includes(searchLower)
-          const matchesBrand = product.brand && product.brand.toLowerCase().includes(searchLower)
-          return (matchesName || matchesSKU || matchesCategory || matchesBrand) && product.stock_quantity > 0
-        })
-        setProducts(clientFiltered)
-      }
-    }, 300)
-
-    return () => clearTimeout(searchTimeout)
+    const searchLower = searchTerm.trim().toLowerCase()
+    const filtered = allProducts.filter(product => {
+      if (Number(product.stock_quantity) <= 0) return false
+      if (!searchLower) return true
+      return [product.name, product.sku, product.category, product.brand]
+        .some(value => String(value || '').toLowerCase().includes(searchLower))
+    })
+    setProducts(filtered)
+    setCurrentPage(1)
   }, [searchTerm, allProducts])
 
   const fetchProducts = async () => {
     setLoading(true)
     try {
-      const response = await api.get('/products', { params: { page: 1, limit: 500 } })
-      const allProds = response.data.products || []
+      const firstPage = await api.get('/products', {
+        params: { page: 1, limit: PRODUCT_API_PAGE_SIZE }
+      })
+      const totalPages = Math.ceil(Number(firstPage.data.total || 0) / PRODUCT_API_PAGE_SIZE)
+      const remainingPages = await Promise.all(
+        Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+          api.get('/products', {
+            params: { page: index + 2, limit: PRODUCT_API_PAGE_SIZE }
+          })
+        )
+      )
+      const allProds = [
+        ...(firstPage.data.products || []),
+        ...remainingPages.flatMap(response => response.data.products || [])
+      ]
       setAllProducts(allProds)
-      setProducts(allProds.filter(p => p.stock_quantity > 0))
     } catch (error) {
       console.error('Error fetching products:', error)
       toast.error('Failed to fetch products')
@@ -119,10 +182,39 @@ function ModernBilling() {
     }
   }
 
+  const totalProductPages = Math.max(1, Math.ceil(products.length / POS_PRODUCT_PAGE_SIZE))
+  const visibleProducts = useMemo(() => {
+    const start = (currentPage - 1) * POS_PRODUCT_PAGE_SIZE
+    return products.slice(start, start + POS_PRODUCT_PAGE_SIZE)
+  }, [products, currentPage])
+  const unpricedProductCount = useMemo(
+    () => allProducts.filter(product => !Number.isFinite(Number(product.selling_price)) || Number(product.selling_price) <= 0).length,
+    [allProducts]
+  )
+
+  const handleBarcodeDetected = (code) => {
+    const normalizedCode = code.trim().toLowerCase()
+    const product = allProducts.find(item => item.sku?.toLowerCase() === normalizedCode)
+    if (product && product.stock_quantity > 0) {
+      addToCart(product)
+      setSearchTerm('')
+      return
+    }
+    setSearchTerm(code.trim())
+    if (!product) toast.warning(`No product found for code ${code}`)
+    else toast.warning(`${product.name} is out of stock`)
+  }
+
   const addToCart = (product) => {
+    if (!Number.isFinite(Number(product.selling_price)) || Number(product.selling_price) <= 0) {
+      toast.warning('Set a verified selling price before adding this product')
+      return
+    }
+
+    const availableStock = Number(product.stock_quantity) + Number(invoiceOriginalQuantities[product.id] || 0)
     const existingItem = cart.find(item => item.id === product.id)
     if (existingItem) {
-      if (existingItem.quantity < product.stock_quantity) {
+      if (existingItem.quantity < availableStock) {
         updateQuantity(product.id, existingItem.quantity + 1)
       } else {
         toast.warning('Maximum stock reached')
@@ -139,9 +231,11 @@ function ModernBilling() {
       return
     }
 
-    const product = products.find(p => p.id === productId)
-    if (newQuantity > product.stock_quantity) {
-      toast.warning(`Only ${product.stock_quantity} available in stock`)
+    const product = allProducts.find(p => p.id === productId)
+    if (!product) return
+    const availableStock = Number(product.stock_quantity) + Number(invoiceOriginalQuantities[productId] || 0)
+    if (newQuantity > availableStock) {
+      toast.warning(`Only ${availableStock} available in stock`)
       return
     }
 
@@ -161,25 +255,23 @@ function ModernBilling() {
     [cart]
   )
 
+  const discountAmount = useMemo(() => {
+    const discount = DISCOUNT_CODES[appliedDiscount]
+    if (!discount) return preservedDiscountAmount
+    return discount.type === 'percent'
+      ? cartSubtotal * discount.value / 100
+      : Math.min(discount.value, cartSubtotal)
+  }, [appliedDiscount, cartSubtotal, preservedDiscountAmount])
+
   const applyDiscountCode = () => {
     if (!discountCode.trim()) return
 
-    const codes = {
-      'SAVE10': 10,
-      'SAVE20': 20,
-      'FLAT50': 50,
-      'WELCOME': 15
-    }
-
     const code = discountCode.toUpperCase().trim()
-    if (codes[code]) {
-      if (codes[code] <= 100) {
-        setDiscountAmount(cartSubtotal * (codes[code] / 100))
-      } else {
-        setDiscountAmount(codes[code])
-      }
+    const discount = DISCOUNT_CODES[code]
+    if (discount) {
       setAppliedDiscount(code)
-      toast.success(`Discount applied: ${codes[code]}${codes[code] <= 100 ? '%' : '₹'} off`)
+      setPreservedDiscountAmount(0)
+      toast.success(`Discount applied: ${discount.value}${discount.type === 'percent' ? '%' : '₹'} off`)
     } else {
       toast.error('Invalid discount code')
     }
@@ -187,8 +279,8 @@ function ModernBilling() {
 
   const removeDiscount = () => {
     setDiscountCode('')
-    setDiscountAmount(0)
     setAppliedDiscount(null)
+    setPreservedDiscountAmount(0)
   }
 
   const amountAfterDiscount = Math.max(0, cartSubtotal - discountAmount)
@@ -219,31 +311,61 @@ function ModernBilling() {
       return
     }
 
-    try {
-      const transactionId = generateTransactionId()
+    if (cart.some(item => !Number.isFinite(Number(item.selling_price)) || Number(item.selling_price) <= 0)) {
+      toast.error('Set a verified selling price for every cart item before checkout')
+      return
+    }
 
-      for (const item of cart) {
-        await api.post('/sales', {
-          product_id: item.id,
-          quantity: item.quantity,
-          payment_method: paymentMethod,
-          transaction_id: transactionId
+    setCheckoutLoading(true)
+    try {
+      let customerId
+      if (!modifiedInvoiceId && invoiceForm.billToPhone.trim()) {
+        const customerResponse = await api.post('/shop/customers/get-or-create', {
+          mobile_number: invoiceForm.billToPhone.trim(),
+          name: invoiceForm.billToName.trim() || undefined,
+          email: invoiceForm.billToEmail.trim() || undefined
         })
+        customerId = customerResponse.data.customer?.id
       }
 
+      const invoicePayload = {
+        ...(!modifiedInvoiceId && customerId ? { customerId } : {}),
+        items: cart.map(item => ({
+          productId: item.id,
+          quantity: item.quantity,
+          rate: parseFloat(item.selling_price)
+        })),
+        subtotal: cartSubtotal,
+        taxPercentage: 18,
+        discountAmount,
+        discountPercentage: 0,
+        paymentMethod,
+        notes: invoiceForm.notes
+      }
+      const invoiceResponse = modifiedInvoiceId
+        ? await api.put(`/invoices/${modifiedInvoiceId}`, invoicePayload)
+        : await api.post('/invoices', invoicePayload)
+      const invoice = invoiceResponse.data.invoice
+      const transactionId = invoice.invoice_number || generateTransactionId()
+      const invoiceItems = invoice.items || []
+      const receiptItems = cart.map(item => ({
+        ...item,
+        ...(invoiceItems.find(invoiceItem => invoiceItem.product_id === item.id) || {})
+      }))
       await fetchProducts()
 
       const transaction = {
         id: transactionId,
-        invoiceNumber: `INV-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
-        date: new Date().toISOString(),
+        invoiceNumber: invoice.invoice_number || transactionId,
+        date: invoice.created_at || new Date().toISOString(),
         notes: invoiceForm.notes,
-        items: cart,
-        subtotal: amountAfterDiscount,
-        discount: discountAmount,
-        tax: tax,
-        total: grandTotal,
+        items: receiptItems,
+        subtotal: Number(invoice.subtotal),
+        discount: Number(invoice.discount),
+        tax: Number(invoice.tax),
+        total: Number(invoice.total),
         paymentMethod: paymentMethod,
+        serverInvoiceId: invoice.id,
         discountCode: appliedDiscount,
         billTo: {
           name: invoiceForm.billToName || 'Walk-in Customer',
@@ -256,14 +378,23 @@ function ModernBilling() {
       setCart([])
       setShowReceipt(true)
 
+      if (modifiedInvoiceId) {
+        toast.success(`Bill ${invoice.invoice_number} updated`)
+        setModifiedInvoiceId('')
+        setInvoiceOriginalQuantities({})
+        setPreservedDiscountAmount(0)
+        window.history.replaceState({}, '', window.location.pathname)
+      }
+
       setDiscountCode('')
-      setDiscountAmount(0)
       setAppliedDiscount(null)
 
       setTimeout(() => setShowReceipt(false), 10000)
     } catch (error) {
       console.error('Checkout failed:', error)
-      toast.error('Error processing sale. Please try again.')
+      toast.error(error.response?.data?.message || 'Error processing sale. Please try again.')
+    } finally {
+      setCheckoutLoading(false)
     }
   }
 
@@ -275,7 +406,8 @@ function ModernBilling() {
 
     const itemRows = lastTransaction.items.map((item) => {
       const baseAmount = parseFloat(item.selling_price) * item.quantity
-      const gstAmount = baseAmount * 0.18
+      const gstAmount = Number(item.gstAmount ?? baseAmount * 0.18)
+      const lineTotal = Number(item.lineTotal ?? baseAmount + gstAmount)
       return `
         <tr>
           <td>${item.name}</td>
@@ -283,7 +415,7 @@ function ModernBilling() {
           <td class="num">${item.quantity}</td>
           <td class="num">₹${parseFloat(item.selling_price).toFixed(2)}</td>
           <td class="num">₹${gstAmount.toFixed(2)}</td>
-          <td class="num total-cell">₹${(baseAmount + gstAmount).toFixed(2)}</td>
+          <td class="num total-cell">₹${lineTotal.toFixed(2)}</td>
         </tr>
       `
     }).join('')
@@ -396,6 +528,7 @@ function ModernBilling() {
               </div>
               <div class="totals-box">
                 <div class="row"><span>Subtotal</span><strong>₹${lastTransaction.subtotal.toFixed(2)}</strong></div>
+                <div class="row"><span>Discount</span><strong>-₹${lastTransaction.discount.toFixed(2)}</strong></div>
                 <div class="row"><span>GST Total</span><strong>₹${lastTransaction.tax.toFixed(2)}</strong></div>
                 <div class="row grand"><span>Grand Total</span><span>₹${lastTransaction.total.toFixed(2)}</span></div>
               </div>
@@ -436,8 +569,12 @@ function ModernBilling() {
               <ShoppingCart className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-3xl font-bold text-gray-900 dark:text-slate-100">Point of Sale</h1>
-              <p className="text-gray-600 dark:text-slate-400 text-sm">Quick and efficient checkout</p>
+              <h1 className="text-3xl font-bold text-gray-900 dark:text-slate-100">
+                {modifiedInvoiceId ? 'Modify Bill' : 'Point of Sale'}
+              </h1>
+              <p className="text-gray-600 dark:text-slate-400 text-sm">
+                {modifiedInvoiceId ? `Editing existing invoice #${modifiedInvoiceId}` : 'Quick and efficient checkout'}
+              </p>
             </div>
           </div>
         </div>
@@ -483,6 +620,9 @@ function ModernBilling() {
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-12 pr-4 py-4 bg-white dark:bg-dark-card border border-gray-200 dark:border-slate-700 rounded-2xl focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition-all shadow-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500"
             />
+            <div className="mt-3">
+              <BarcodeScanner onDetected={handleBarcodeDetected} />
+            </div>
             {searchTerm && (
               <button
                 onClick={() => setSearchTerm('')}
@@ -505,8 +645,38 @@ function ModernBilling() {
                   <div>
                     <h3 className="font-semibold text-gray-900 dark:text-slate-100">Available Products</h3>
                     <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">{products.length} items in stock</p>
+                    {unpricedProductCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/products')}
+                        className="text-xs text-amber-700 dark:text-amber-400 mt-1 text-left hover:underline"
+                      >
+                        {unpricedProductCount} products need a verified price before sale
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                      disabled={currentPage <= 1}
+                      aria-label="Previous products page"
+                      className="p-2 rounded-lg border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="text-xs text-gray-600 dark:text-slate-300 whitespace-nowrap">
+                      {currentPage} / {totalProductPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage(page => Math.min(totalProductPages, page + 1))}
+                      disabled={currentPage >= totalProductPages}
+                      aria-label="Next products page"
+                      className="p-2 rounded-lg border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300 disabled:opacity-40"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
                     <div className="px-3 py-1 bg-white dark:bg-slate-800 rounded-lg text-sm text-gray-600 dark:text-slate-300 border border-gray-200 dark:border-slate-700">
                       {cart.reduce((sum, item) => sum + item.quantity, 0)} in cart
                     </div>
@@ -515,9 +685,9 @@ function ModernBilling() {
               </div>
 
               <div className="max-h-[600px] overflow-y-auto custom-scrollbar">
-                {products.length > 0 ? (
+                {visibleProducts.length > 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-0">
-                    {products.map((product, index) => (
+                    {visibleProducts.map((product, index) => (
                       <motion.div
                         key={product.id}
                         initial={{ opacity: 0, scale: 0.95 }}
@@ -530,7 +700,7 @@ function ModernBilling() {
                         <div className="w-16 h-16 bg-gradient-to-br from-gray-50 dark:from-slate-800 to-gray-100 dark:to-slate-700 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden border border-gray-200 dark:border-slate-600 group-hover:border-primary-200 dark:group-hover:border-primary-700 transition-colors">
                           {product.image_url ? (
                             <img
-                              src={`${API_URL}${product.image_url}`}
+                              src={getAssetUrl(product.image_url)}
                               alt={product.name}
                               className="w-full h-full object-cover"
                               onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex' }}
@@ -548,9 +718,15 @@ function ModernBilling() {
                           </h4>
                           <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">SKU: {product.sku}</p>
                           <div className="flex items-center gap-3 mt-1.5">
-                            <span className="text-lg font-bold text-primary-600 dark:text-primary-400">
-                              ₹{parseFloat(product.selling_price).toFixed(2)}
-                            </span>
+                            {Number(product.selling_price) > 0 ? (
+                              <span className="text-lg font-bold text-primary-600 dark:text-primary-400">
+                                ₹{Number(product.selling_price).toFixed(2)}
+                              </span>
+                            ) : (
+                              <span className="text-sm font-semibold text-amber-700 dark:text-amber-400">
+                                Price not set
+                              </span>
+                            )}
                             <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${product.stock_quantity > 20
                                 ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
                                 : product.stock_quantity > 5
@@ -563,22 +739,33 @@ function ModernBilling() {
                         </div>
 
                         {/* Add Button */}
-                        <motion.div
-                          whileHover={{ scale: 1.1 }}
-                          whileTap={{ scale: 0.9 }}
-                          className="w-10 h-10 bg-gradient-to-br from-primary-500 to-accent-600 rounded-xl flex items-center justify-center text-white shadow-lg hover:shadow-glow transition-shadow"
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (Number(product.selling_price) > 0) addToCart(product)
+                            else navigate('/products')
+                          }}
+                          className={`min-h-10 rounded-xl flex items-center justify-center text-white shadow-lg transition-shadow ${
+                            Number(product.selling_price) > 0
+                              ? 'w-10 bg-gradient-to-br from-primary-500 to-accent-600 hover:shadow-glow'
+                              : 'px-3 bg-amber-600 text-xs font-medium hover:bg-amber-700'
+                          }`}
+                          aria-label={Number(product.selling_price) > 0 ? `Add ${product.name} to cart` : `Set price for ${product.name}`}
                         >
-                          <Plus className="w-5 h-5" />
-                        </motion.div>
+                          {Number(product.selling_price) > 0 ? <Plus className="w-5 h-5" /> : 'Set price'}
+                        </button>
                       </motion.div>
                     ))}
                   </div>
                 ) : (
                   <div className="text-center py-16">
                     <Package className="w-16 h-16 text-gray-300 dark:text-slate-600 mx-auto mb-4" />
-                    <p className="text-gray-500 dark:text-slate-400 font-medium">No products found</p>
+                    <p className="text-gray-500 dark:text-slate-400 font-medium">
+                      {loading ? 'Loading products...' : 'No products found'}
+                    </p>
                     <p className="text-sm text-gray-400 dark:text-slate-500 mt-1">
-                      {searchTerm ? 'Try a different search term' : 'Add products to get started'}
+                      {loading ? 'Please wait while the full catalog loads' : searchTerm ? 'Try a different search term' : 'Add products to get started'}
                     </p>
                   </div>
                 )}
@@ -628,7 +815,7 @@ function ModernBilling() {
                       className="flex items-center gap-3 p-4 bg-gradient-to-r from-gray-50 dark:from-slate-800/60 to-gray-50/50 dark:to-slate-800/30 rounded-xl border border-gray-100 dark:border-slate-700 hover:border-primary-100 dark:hover:border-primary-800 transition-all group"
                     >
                       <img
-                        src={item.image_url ? `${API_URL}${item.image_url}` : undefined}
+                        src={getAssetUrl(item.image_url) || undefined}
                         alt={item.name}
                         className="w-12 h-12 rounded-lg object-cover bg-white dark:bg-slate-700 border border-gray-200 dark:border-slate-600"
                         onError={(e) => e.target.style.display = 'none'}
@@ -726,6 +913,7 @@ function ModernBilling() {
                       placeholder="Bill To Name"
                       value={invoiceForm.billToName}
                       onChange={(e) => updateInvoiceForm('billToName', e.target.value)}
+                      disabled={Boolean(modifiedInvoiceId)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                     <input
@@ -733,6 +921,7 @@ function ModernBilling() {
                       placeholder="Bill To Phone"
                       value={invoiceForm.billToPhone}
                       onChange={(e) => updateInvoiceForm('billToPhone', e.target.value)}
+                      disabled={Boolean(modifiedInvoiceId)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                     <input
@@ -740,6 +929,7 @@ function ModernBilling() {
                       placeholder="Bill To Email"
                       value={invoiceForm.billToEmail}
                       onChange={(e) => updateInvoiceForm('billToEmail', e.target.value)}
+                      disabled={Boolean(modifiedInvoiceId)}
                       className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg text-sm text-gray-900 dark:text-slate-100 placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                     <textarea
@@ -777,10 +967,11 @@ function ModernBilling() {
                     whileHover={{ scale: 1.02, y: -2 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={handleCheckout}
-                    className="w-full py-4 bg-gradient-to-r from-primary-600 to-accent-600 text-white rounded-xl font-medium shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-3"
+                    disabled={checkoutLoading}
+                    className="w-full py-4 bg-gradient-to-r from-primary-600 to-accent-600 text-white rounded-xl font-medium shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-3 disabled:opacity-60 disabled:cursor-wait"
                   >
                     <CreditCard className="w-5 h-5" />
-                    <span>Complete Sale</span>
+                    <span>{checkoutLoading ? 'Saving...' : modifiedInvoiceId ? 'Update Bill' : 'Complete Sale'}</span>
                     <span className="px-2 py-0.5 bg-white/20 rounded-full text-xs">
                       ₹{grandTotal.toFixed(2)}
                     </span>
@@ -898,6 +1089,10 @@ function ModernBilling() {
                         <div className="flex justify-between py-1.5 text-sm">
                           <span className="text-slate-600">Subtotal</span>
                           <span className="font-semibold text-slate-900">₹{lastTransaction.subtotal.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between py-1.5 text-sm">
+                          <span className="text-slate-600">Discount</span>
+                          <span className="font-semibold text-slate-900">-₹{lastTransaction.discount.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between py-1.5 text-sm">
                           <span className="text-slate-600">GST Total</span>

@@ -14,7 +14,32 @@ import {
 } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
-import { DashboardLayout } from '../components/DashboardLayout'
+
+const DEFAULT_PREFERENCES = {
+  emailNotifications: true,
+  lowStockAlerts: true,
+  language: 'en'
+}
+
+const loadPreferences = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('orvix.preferences') || '{}')
+    return {
+      emailNotifications: typeof saved.emailNotifications === 'boolean'
+        ? saved.emailNotifications
+        : DEFAULT_PREFERENCES.emailNotifications,
+      lowStockAlerts: typeof saved.lowStockAlerts === 'boolean'
+        ? saved.lowStockAlerts
+        : DEFAULT_PREFERENCES.lowStockAlerts,
+      language: ['en', 'es', 'fr', 'de'].includes(saved.language)
+        ? saved.language
+        : DEFAULT_PREFERENCES.language
+    }
+  } catch (error) {
+    console.error('Failed to load profile preferences:', error)
+    return { ...DEFAULT_PREFERENCES }
+  }
+}
 
 function Profile() {
   const toast = useToast()
@@ -42,11 +67,7 @@ function Profile() {
   const [changingPassword, setChangingPassword] = useState(false)
 
   // Preferences state
-  const [preferences, setPreferences] = useState({
-    emailNotifications: true,
-    lowStockAlerts: true,
-    language: 'en'
-  })
+  const [preferences, setPreferences] = useState(loadPreferences)
   const [savingPrefs, setSavingPrefs] = useState(false)
 
   // Activity log state
@@ -109,15 +130,22 @@ function Profile() {
       toast.error('Password must be at least 8 characters')
       return
     }
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(passwordData.newPassword)) {
+      toast.error('New password must include uppercase, lowercase, and number characters')
+      return
+    }
+    if (passwordData.newPassword === passwordData.currentPassword) {
+      toast.error('New password must be different from your current password')
+      return
+    }
 
     try {
       setChangingPassword(true)
-      // TODO: Implement change password endpoint on backend
-      // await api.post('/profile/change-password', {
-      //   currentPassword: passwordData.currentPassword,
-      //   newPassword: passwordData.newPassword
-      // })
-      toast.success('Password changed successfully')
+      const response = await api.put('/auth/change-password', {
+        currentPassword: passwordData.currentPassword,
+        newPassword: passwordData.newPassword
+      })
+      toast.success(response.data.message || 'Password changed successfully')
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' })
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to change password')
@@ -130,11 +158,11 @@ function Profile() {
     e.preventDefault()
     try {
       setSavingPrefs(true)
-      // TODO: Implement save preferences endpoint
-      // await api.put('/profile/preferences', preferences)
+      localStorage.setItem('orvix.preferences', JSON.stringify(preferences))
       toast.success('Preferences saved')
     } catch (error) {
-      toast.error('Failed to save preferences')
+      console.error('Failed to save profile preferences:', error)
+      toast.error('Preferences could not be saved in this browser')
     } finally {
       setSavingPrefs(false)
     }
@@ -149,8 +177,7 @@ function Profile() {
   }
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6 p-6">
+      <div className="space-y-6">
         <motion.div
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -307,6 +334,7 @@ function Profile() {
                 <Bell className="w-6 h-6 text-primary-600" />
                 <h2 className="text-xl font-bold text-gray-900">Preferences</h2>
               </div>
+              <p className="mb-4 text-sm text-gray-500">Preferences are saved in this browser.</p>
 
               <form onSubmit={handlePrefsSave} className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -441,7 +469,6 @@ function Profile() {
           </div>
         </div>
       </div>
-    </DashboardLayout>
   )
 }
 

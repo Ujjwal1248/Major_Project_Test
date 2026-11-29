@@ -20,6 +20,48 @@ const {
   getBestSellers,
   getInventoryOptimization
 } = require("../controllers/ml.controller");
+const {
+  createForecastJob,
+  getForecastJob,
+  getLatestForecast,
+  cancelForecastJob,
+  getForecastProducts
+} = require("../controllers/forecast-jobs.controller");
+
+router.get(
+  "/forecast-products",
+  verifyToken,
+  authorizeRoles("admin"),
+  getForecastProducts
+);
+
+router.post(
+  "/forecast-jobs",
+  verifyToken,
+  authorizeRoles("admin"),
+  createForecastJob
+);
+
+router.get(
+  "/forecast-jobs/latest",
+  verifyToken,
+  authorizeRoles("admin"),
+  getLatestForecast
+);
+
+router.get(
+  "/forecast-jobs/:jobId",
+  verifyToken,
+  authorizeRoles("admin"),
+  getForecastJob
+);
+
+router.post(
+  "/forecast-jobs/:jobId/cancel",
+  verifyToken,
+  authorizeRoles("admin"),
+  cancelForecastJob
+);
 
 
 /* ============================================================

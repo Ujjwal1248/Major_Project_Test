@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { TrendingUp, TrendingDown, ArrowUpRight } from 'lucide-react'
+import { TrendingUp, TrendingDown } from 'lucide-react'
 
 // Color config aligned to the mandatory palette
 const COLOR_CONFIG = {
@@ -64,16 +64,13 @@ export function PremiumStatsCard({
 
   return (
     <motion.div
-      whileHover={{ y: -4, boxShadow: '0 12px 32px rgba(0,0,0,0.10)' }}
-      transition={{ type: 'spring', stiffness: 300, damping: 28 }}
-      className="card p-6 relative overflow-hidden group"
+      whileHover={{ y: -1 }}
+      transition={{ duration: 0.15 }}
+      className="card p-5 relative overflow-hidden"
     >
-      {/* Decorative background orb */}
-      <div className={`absolute -top-12 -right-12 w-36 h-36 rounded-full bg-gradient-to-br ${c.gradient} opacity-[0.06] group-hover:opacity-[0.10] transition-opacity duration-300`} />
-
       {/* Top row: icon + change badge */}
       <div className="flex items-start justify-between mb-5">
-        <div className={`w-11 h-11 ${c.iconBg} rounded-xl flex items-center justify-center flex-shrink-0 ${c.glow}`}>
+        <div className={`w-10 h-10 ${c.iconBg} rounded-lg flex items-center justify-center flex-shrink-0 ${c.glow}`}>
           <Icon className="w-5 h-5 text-white" />
         </div>
 
@@ -110,13 +107,6 @@ export function PremiumStatsCard({
         <p className="text-xs text-gray-400 dark:text-slate-500 mt-1">{subtitle}</p>
       )}
 
-      {/* Bottom accent line */}
-      <div className={`absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r ${c.gradient} opacity-0 group-hover:opacity-100 transition-opacity duration-300`} />
-
-      {/* Arrow indicator */}
-      <div className="absolute bottom-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-        <ArrowUpRight size={16} className="text-gray-300 dark:text-slate-600" />
-      </div>
     </motion.div>
   )
 }

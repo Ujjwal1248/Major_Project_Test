@@ -1,13 +1,14 @@
 import { memo } from 'react'
 import { motion } from 'framer-motion'
 import { Package, Calendar, AlertTriangle, Eye, Edit, Trash2, Heart } from 'lucide-react'
-import { API_URL } from '../config'
+import { getAssetUrl } from '../config'
 
 const ModernProductCard = memo(function ModernProductCard({
   product,
   onEdit,
   onDelete,
   onViewDetails,
+  onCheckCompetitivePricing,
   loading = false
 }) {
   const getStockStatus = (quantity) => {
@@ -41,8 +42,7 @@ const ModernProductCard = memo(function ModernProductCard({
   const stockStatus = getStockStatus(product.stock_quantity)
 
   const getImageUrl = (imagePath) => {
-    if (!imagePath) return null
-    return imagePath.startsWith('http') ? imagePath : `${API_URL}${imagePath}`
+    return getAssetUrl(imagePath)
   }
 
   const imageUrl = getImageUrl(product.image_url)
@@ -91,15 +91,12 @@ const ModernProductCard = memo(function ModernProductCard({
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={{ y: -8 }}
+      whileHover={{ y: -2 }}
       transition={{ duration: 0.3 }}
       className="group relative h-full"
     >
-      {/* Blur effect on hover */}
-      <div className="absolute -inset-1 bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 opacity-0 group-hover:opacity-10 rounded-2xl blur-lg transition-all duration-300" />
-
       {/* Card */}
-      <div className="relative h-full bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm group-hover:shadow-2xl transition-all duration-300 overflow-hidden flex flex-col">
+      <div className="relative h-full bg-white dark:bg-slate-800 rounded-xl border border-gray-100 dark:border-slate-700 shadow-sm group-hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col">
         {/* Image Container */}
         <div className="relative w-full h-48 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-slate-700 dark:to-slate-600 overflow-hidden">
           {imageUrl ? (
@@ -132,8 +129,8 @@ const ModernProductCard = memo(function ModernProductCard({
           {/* Action Overlay */}
           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center gap-2">
             <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.9 }}
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.98 }}
               onClick={() => onViewDetails?.(product)}
               className="p-3 bg-white/90 backdrop-blur-sm rounded-full shadow-lg hover:bg-white transition-colors"
               title="View"
@@ -144,7 +141,7 @@ const ModernProductCard = memo(function ModernProductCard({
               whileHover={{ scale: 1.1 }}
               whileTap={{ scale: 0.9 }}
               onClick={() => onEdit?.(product)}
-              className="p-3 bg-indigo-600/90 backdrop-blur-sm rounded-full shadow-lg hover:bg-indigo-700 transition-colors"
+              className="p-3 bg-primary-600 rounded-full shadow-sm hover:bg-primary-700 transition-colors"
               title="Edit"
             >
               <Edit className="w-5 h-5 text-white" />
@@ -172,7 +169,7 @@ const ModernProductCard = memo(function ModernProductCard({
             </div>
 
             {/* Product Name */}
-            <h3 className="text-sm lg:text-base font-bold text-gray-900 dark:text-white line-clamp-2 mb-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+            <h3 className="text-sm lg:text-base font-bold text-gray-900 dark:text-white line-clamp-2 mb-1 group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors">
               {product.name}
             </h3>
 
@@ -184,7 +181,7 @@ const ModernProductCard = memo(function ModernProductCard({
           <div className="grid grid-cols-2 gap-3 py-3 border-t border-b border-gray-100 dark:border-slate-700">
             <div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">Price</p>
-              <p className="font-bold text-indigo-600 dark:text-indigo-400">
+              <p className="font-bold text-primary-700 dark:text-primary-400">
                 ${parseFloat(product.selling_price).toFixed(2)}
               </p>
             </div>
@@ -217,10 +214,18 @@ const ModernProductCard = memo(function ModernProductCard({
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => onEdit?.(product)}
-              className="px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+              className="px-3 py-2 text-xs font-semibold rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition-colors"
             >
               <Edit className="w-3.5 h-3.5 inline mr-1" />
               Edit
+            </motion.button>
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => onCheckCompetitivePricing?.(product)}
+              className="col-span-2 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
+            >
+              Competitive Pricing
             </motion.button>
           </div>
         </div>

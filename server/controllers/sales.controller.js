@@ -1,6 +1,7 @@
 const pool = require("../db/db");
 const { createNotification } = require("../utils/notification.helper");
 const logger = require("../utils/logger");
+const { allocateFefo } = require("../utils/inventory-batches");
 
 const createSale = async (req, res) => {
   const client = await pool.connect();
@@ -38,14 +39,19 @@ const createSale = async (req, res) => {
 
     const totalAmount = parseFloat(product.selling_price) * qty;
 
-    await client.query(
-      "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2",
-      [qty, product_id]
-    );
-
     const saleResult = await client.query(
       "INSERT INTO sales (product_id, quantity, total_amount, payment_method, transaction_id) VALUES ($1, $2, $3, $4, $5) RETURNING *",
       [product_id, qty, totalAmount, payment_method, saleTransactionId]
+    );
+    await allocateFefo(client, Number(product_id), qty, {
+      movementType: 'sale',
+      referenceType: 'sale_record',
+      referenceId: saleResult.rows[0].id,
+      createdBy: req.user?.id
+    });
+    await client.query(
+      "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2",
+      [qty, product_id]
     );
 
     const updatedProductResult = await client.query(
@@ -94,7 +100,11 @@ const createSale = async (req, res) => {
       quantity: req.body.quantity,
       userId: req.user?.id
     });
-    res.status(500).json({ success: false, message: "Server error", error: process.env.NODE_ENV === 'development' ? error.message : undefined });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : "Server error",
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
   } finally {
     client.release();
   }
@@ -106,6 +116,19 @@ const getSales = async (req, res) => {
     const limit = Math.min(100, parseInt(req.query.limit) || 20);
     const offset = (page - 1) * limit;
     const grouped = req.query.grouped === 'true';
+    const sort = String(req.query.sort || 'recent');
+    const groupedSortExpression = {
+      recent: 'MAX(s.sale_date) DESC, MAX(s.id) DESC',
+      oldest: 'MAX(s.sale_date) ASC, MIN(s.id) ASC',
+      highest: 'SUM(s.total_amount) DESC, MAX(s.sale_date) DESC',
+      lowest: 'SUM(s.total_amount) ASC, MAX(s.sale_date) DESC'
+    }[sort] || 'MAX(s.sale_date) DESC, MAX(s.id) DESC';
+    const rowSortExpression = {
+      recent: 's.sale_date DESC, s.id DESC',
+      oldest: 's.sale_date ASC, s.id ASC',
+      highest: 's.total_amount DESC, s.sale_date DESC',
+      lowest: 's.total_amount ASC, s.sale_date DESC'
+    }[sort] || 's.sale_date DESC, s.id DESC';
 
     let dataResult;
     let countResult;
@@ -114,7 +137,10 @@ const getSales = async (req, res) => {
       [dataResult, countResult] = await Promise.all([
         pool.query(
           `SELECT
-             COALESCE(s.transaction_id, 'SALE-' || s.id::text) AS transaction_id,
+             'BILL-' || TO_CHAR(MAX(s.sale_date), 'YYYYMMDD-HH24MISS') || '-' ||
+               UPPER(REGEXP_REPLACE(COALESCE(MAX(c.name), 'WALK-IN'), '[^A-Za-z0-9]+', '-', 'g')) AS bill_id,
+             MAX(i.id) AS invoice_id,
+             COALESCE(MAX(c.name), 'Walk-in customer') AS customer_name,
              MAX(s.id) AS id,
              SUM(s.quantity)::INT AS quantity,
              COALESCE(SUM(s.total_amount), 0) AS total_amount,
@@ -124,8 +150,10 @@ const getSales = async (req, res) => {
              COUNT(*)::INT AS line_items
            FROM sales s
            JOIN products p ON s.product_id = p.id
+           LEFT JOIN invoices i ON i.invoice_number = s.transaction_id
+           LEFT JOIN customers c ON c.id = i.customer_id
            GROUP BY COALESCE(s.transaction_id, 'SALE-' || s.id::text)
-           ORDER BY MAX(s.sale_date) DESC, MAX(s.id) DESC
+           ORDER BY ${groupedSortExpression}
            LIMIT $1 OFFSET $2`,
           [limit, offset]
         ),
@@ -143,16 +171,24 @@ const getSales = async (req, res) => {
         pool.query(
           `SELECT
              s.id,
-             COALESCE(s.transaction_id, 'SALE-' || s.id::text) AS transaction_id,
+             s.product_id,
+             s.transaction_id,
+             'BILL-' || TO_CHAR(s.sale_date, 'YYYYMMDD-HH24MISS') || '-' ||
+               UPPER(REGEXP_REPLACE(COALESCE(c.name, 'WALK-IN'), '[^A-Za-z0-9]+', '-', 'g')) AS bill_id,
+             i.id AS invoice_id,
+             COALESCE(c.name, 'Walk-in customer') AS customer_name,
              s.quantity,
              s.total_amount,
              s.payment_method,
              s.sale_date,
              p.name  AS product_name,
+             p.category,
              p.brand
            FROM sales s
            JOIN products p ON s.product_id = p.id
-           ORDER BY s.id DESC
+           LEFT JOIN invoices i ON i.invoice_number = s.transaction_id
+           LEFT JOIN customers c ON c.id = i.customer_id
+           ORDER BY ${rowSortExpression}
            LIMIT $1 OFFSET $2`,
           [limit, offset]
         ),

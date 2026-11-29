@@ -439,6 +439,162 @@ const getInventorySalesOverview = async (req, res) => {
   }
 };
 
+const getAnalyticsOverview = async (req, res) => {
+  const rangeDays = { '7d': 7, '30d': 30, '90d': 90, '12m': 365 }[req.query.range || '30d'];
+  if (!rangeDays) {
+    return res.status(400).json({ success: false, message: 'range must be 7d, 30d, 90d, or 12m' });
+  }
+
+  try {
+    const [
+      trendResult,
+      summaryResult,
+      productsResult,
+      categoriesResult,
+      paymentsResult,
+      inventoryResult
+    ] = await Promise.all([
+      pool.query(
+        `WITH days AS (
+           SELECT generate_series(
+             CURRENT_DATE - ($1::int - 1),
+             CURRENT_DATE,
+             INTERVAL '1 day'
+           )::date AS day
+         ), daily_sales AS (
+           SELECT sale_date::date AS day,
+                  COALESCE(SUM(total_amount), 0) AS revenue,
+                  COALESCE(SUM(quantity), 0) AS units,
+                  COUNT(DISTINCT COALESCE(NULLIF(TRIM(transaction_id), ''), 'SALE-' || id::text)) AS orders
+           FROM sales
+           WHERE sale_date >= CURRENT_DATE - ($1::int - 1)
+             AND sale_date < CURRENT_DATE + INTERVAL '1 day'
+             AND quantity > 0 AND total_amount >= 0
+           GROUP BY sale_date::date
+         )
+         SELECT days.day, COALESCE(daily_sales.revenue, 0) AS revenue,
+                COALESCE(daily_sales.units, 0) AS units,
+                COALESCE(daily_sales.orders, 0) AS orders
+         FROM days LEFT JOIN daily_sales USING (day)
+         ORDER BY days.day`,
+        [rangeDays]
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(total_amount) FILTER (
+             WHERE sale_date >= CURRENT_DATE - ($1::int - 1)
+               AND sale_date < CURRENT_DATE + INTERVAL '1 day'
+               AND quantity > 0 AND total_amount >= 0
+           ), 0) AS revenue,
+           COUNT(DISTINCT COALESCE(NULLIF(TRIM(transaction_id), ''), 'SALE-' || id::text)) FILTER (
+             WHERE sale_date >= CURRENT_DATE - ($1::int - 1)
+               AND sale_date < CURRENT_DATE + INTERVAL '1 day'
+               AND quantity > 0 AND total_amount >= 0
+           ) AS orders,
+           COALESCE(SUM(quantity) FILTER (
+             WHERE sale_date >= CURRENT_DATE - ($1::int - 1)
+               AND sale_date < CURRENT_DATE + INTERVAL '1 day'
+               AND quantity > 0 AND total_amount >= 0
+           ), 0) AS units,
+           COALESCE(SUM(total_amount) FILTER (
+             WHERE sale_date >= CURRENT_DATE - (($1::int * 2) - 1)
+               AND sale_date < CURRENT_DATE - ($1::int - 1)
+               AND quantity > 0 AND total_amount >= 0
+           ), 0) AS previous_revenue,
+           COUNT(DISTINCT COALESCE(NULLIF(TRIM(transaction_id), ''), 'SALE-' || id::text)) FILTER (
+             WHERE sale_date >= CURRENT_DATE - (($1::int * 2) - 1)
+               AND sale_date < CURRENT_DATE - ($1::int - 1)
+               AND quantity > 0 AND total_amount >= 0
+           ) AS previous_orders
+         FROM sales`,
+        [rangeDays]
+      ),
+      pool.query(
+        `SELECT p.id, p.name, p.category, p.stock_quantity, p.reorder_level,
+                COALESCE(SUM(s.quantity), 0) AS units_sold,
+                COALESCE(SUM(s.total_amount), 0) AS revenue
+         FROM sales s JOIN products p ON p.id = s.product_id
+         WHERE s.sale_date >= CURRENT_DATE - ($1::int - 1)
+           AND s.sale_date < CURRENT_DATE + INTERVAL '1 day'
+           AND s.quantity > 0 AND s.total_amount >= 0
+         GROUP BY p.id
+         ORDER BY units_sold DESC, revenue DESC
+         LIMIT 12`,
+        [rangeDays]
+      ),
+      pool.query(
+        `SELECT COALESCE(p.category, 'Uncategorized') AS category,
+                SUM(s.quantity) AS units_sold, SUM(s.total_amount) AS revenue
+         FROM sales s JOIN products p ON p.id = s.product_id
+         WHERE s.sale_date >= CURRENT_DATE - ($1::int - 1)
+           AND s.sale_date < CURRENT_DATE + INTERVAL '1 day'
+           AND s.quantity > 0 AND s.total_amount >= 0
+         GROUP BY COALESCE(p.category, 'Uncategorized')
+         ORDER BY revenue DESC
+         LIMIT 12`,
+        [rangeDays]
+      ),
+      pool.query(
+        `SELECT UPPER(COALESCE(payment_method, 'unknown')) AS method,
+                COALESCE(SUM(total_amount), 0) AS amount,
+                COUNT(DISTINCT COALESCE(NULLIF(TRIM(transaction_id), ''), 'SALE-' || id::text)) AS orders
+         FROM sales
+         WHERE sale_date >= CURRENT_DATE - ($1::int - 1)
+           AND sale_date < CURRENT_DATE + INTERVAL '1 day'
+           AND quantity > 0 AND total_amount >= 0
+         GROUP BY UPPER(COALESCE(payment_method, 'unknown'))
+         ORDER BY amount DESC`,
+        [rangeDays]
+      ),
+      pool.query(
+        `SELECT COUNT(*) FILTER (WHERE is_active = TRUE) AS active_products,
+                COUNT(*) FILTER (WHERE is_active = TRUE AND stock_quantity <= reorder_level) AS low_stock,
+                COUNT(*) FILTER (WHERE is_active = TRUE AND stock_quantity = 0) AS out_of_stock
+         FROM products`
+      )
+    ]);
+
+    const summary = summaryResult.rows[0];
+    const currentRevenue = toNumber(summary.revenue);
+    const previousRevenue = toNumber(summary.previous_revenue);
+    return res.json({
+      success: true,
+      range: req.query.range || '30d',
+      generated_at: new Date().toISOString(),
+      summary: {
+        revenue: currentRevenue,
+        orders: toNumber(summary.orders),
+        units: toNumber(summary.units),
+        average_order_value: toNumber(summary.orders) > 0
+          ? Number((currentRevenue / toNumber(summary.orders)).toFixed(2))
+          : 0,
+        previous_revenue: previousRevenue,
+        previous_orders: toNumber(summary.previous_orders),
+        revenue_change_percent: previousRevenue > 0
+          ? Number((((currentRevenue - previousRevenue) / previousRevenue) * 100).toFixed(1))
+          : null
+      },
+      daily_trend: trendResult.rows.map((row) => ({
+        date: row.day,
+        revenue: toNumber(row.revenue),
+        units: toNumber(row.units),
+        orders: toNumber(row.orders)
+      })),
+      top_products: productsResult.rows,
+      category_demand: categoriesResult.rows,
+      payment_methods: paymentsResult.rows,
+      inventory: inventoryResult.rows[0]
+    });
+  } catch (error) {
+    logger.error('Analytics overview error', { message: error.message, stack: error.stack });
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load analytics overview',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+};
+
 module.exports = {
   getDashboardStats,
   getSalesSummary,
@@ -450,5 +606,6 @@ module.exports = {
   getProfitReport,
   getInventoryValuation,
   getAlertSummary,
-  getInventorySalesOverview
+  getInventorySalesOverview,
+  getAnalyticsOverview
 };

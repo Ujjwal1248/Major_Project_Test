@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, SlidersHorizontal, Save, RotateCcw, Search, Calendar, Tag, Filter } from 'lucide-react'
 import { ModernCard } from './ModernDashboardLayout'
+import { useToast } from './Toast'
 
 export function ModernAdvancedFilter({
   isOpen,
@@ -11,6 +12,7 @@ export function ModernAdvancedFilter({
   availableBrands = [],
   initialFilters = {}
 }) {
+  const toast = useToast()
   const [filters, setFilters] = useState({
     query: initialFilters.query || '',
     categories: initialFilters.categories || [],

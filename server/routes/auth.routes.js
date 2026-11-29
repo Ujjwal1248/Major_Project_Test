@@ -5,18 +5,26 @@ const pool = require("../db/db");
 const {
   registerUser,
   loginUser,
+  changePassword,
   createUserByAdmin
 } = require("../controllers/auth.controller");
 
 const verifyToken = require("../middleware/auth.middleware");
 const authorizeRoles = require("../middleware/role.middleware");
 const { validate } = require("../middleware/validate.middleware");
-const { registerSchema, loginSchema } = require("../validation/validation");
+const { registerSchema, loginSchema, changePasswordSchema } = require("../validation/validation");
 const { authLimiter } = require("../middleware/rateLimit.middleware");
 
 // Public Routes with rate limiting
 router.post("/register", authLimiter, validate(registerSchema), registerUser);
 router.post("/login", authLimiter, validate(loginSchema), loginUser);
+router.put(
+  "/change-password",
+  verifyToken,
+  authLimiter,
+  validate(changePasswordSchema),
+  changePassword
+);
 
 // Protected Routes
 router.get("/me", verifyToken, async (req, res) => {

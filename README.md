@@ -1,316 +1,331 @@
-# IntelliStock
+# Orvix
 
-IntelliStock is a full-stack inventory, billing, analytics, and forecasting platform for small and medium retail operations.
+Orvix is an AI-powered retail operations platform for inventory, point of
+sale, sales analytics, demand forecasting, and competitive price research.
+The repository contains three cooperating services:
 
-It combines:
-- A React frontend for dashboarding, POS, reporting, and admin workflows
-- A Node.js + Express backend API with PostgreSQL persistence
-- A Python FastAPI ML service for forecasting and inventory insights
+| Service | Directory | Purpose | Local URL |
+|---|---|---|---|
+| Web client | `client/` | React dashboards, POS, reports, and workflows | `http://localhost:5174` |
+| REST API | `server/` | Authentication, business rules, PostgreSQL access, and ML proxying | `http://localhost:5001` |
+| ML service | `ml-service/` | Forecasting and sales analytics in FastAPI | `http://127.0.0.1:8000` |
 
-## What This Project Includes
+PostgreSQL is the shared source of truth. The backend is the only service
+that should be exposed to the browser; it protects ML credentials and applies
+authorization and validation.
 
-- Inventory and product management
-- Sales tracking and transaction history
-- Dashboard KPIs and trend analytics
-- Invoice generation and customer workflows
-- Role-based access control (admin, staff, customer)
-- ML-powered forecasting and reorder intelligence
-- API documentation via Swagger UI
+## Features
 
-## Tech Stack
+- Role-based authentication for `admin`, `staff`, and `customer`
+- Product, SKU/barcode, stock, reorder-level, and expiry management
+- Batch-level inventory aging and FEFO stock allocation across POS sales,
+  reservations, stock adjustments, customer returns, and supplier receipts
+- Inventory Intelligence dashboard with product/category aging reports,
+  configurable expiry alerts, forecast-informed overstock and wastage risks,
+  recommendations, and CSV export
+- POS cart, customer lookup, invoice creation, payment methods, and stock-safe
+  transactions
+- Customer carts with named purchase requests, staff/admin approval, reserved
+  stock, and Razorpay-verified payment completion
+- Customer AI shopping chat that searches live product details, recommends
+  within a budget, and updates the existing cart after server-side validation
+- Revenue, profit, inventory, sales-history, report, and dashboard analytics
+- ML-powered global and product-level demand forecasts
+- On-demand, background product forecast regeneration with incremental model
+  reuse, freshness status, and reorder recommendations
+- Trend, moving-average, seasonality, anomaly, growth, and forecast comparison
+  analysis
+- Occasion calendar with category-specific historical demand adjustments
+- Apify-backed competitive pricing search with platform checkboxes, relevance
+  matching, deduplication, and four-result-per-platform limits
+- Manual price updates for authorized users with cost protection and price
+  history
+- Supplier contacts, supplied products, lead times, purchase costs, and
+  supplier purchase history
+- Draft-to-approval purchase-order workflow, partial receipts, receiving
+  history, inventory updates, printable order details, and reports
+- AI-assisted replenishment recommendations using saved forecasts or recent
+  sales, safety stock, supplier lead times, and open orders; human review and
+  approval is required before ordering
+- Optional UCI Online Retail historical transaction import for real-world
+  demand-model testing; source attribution and data limitations are documented
+  in `TESTING_GUIDE.md`
+- Role-aware AI Business Assistant for grounded sales, inventory, product,
+  profit, period-comparison, and replenishment questions
+- PostgreSQL-backed notifications and audit logs
+- Responsive Orvix UI with light/dark theme, Framer Motion transitions, and
+  API-driven notification read state
+- Swagger API documentation at `/api-docs`
 
-### Frontend
-- React 18
-- Vite
-- Tailwind CSS
-- Framer Motion
-- React Router
-- Axios
-- Recharts
+## Architecture
 
-### Backend
-- Node.js
-- Express 5
-- PostgreSQL (pg)
-- JWT authentication
-- Helmet, CORS, compression
-- Swagger (swagger-jsdoc + swagger-ui-express)
+1. The React client sends authenticated requests to `/api`.
+2. Express validates JWTs, roles, request data, and business rules.
+3. PostgreSQL stores users, products, sales, invoices, notifications, price
+   history, occasions, and audit records.
+4. The backend calls the ML service with `X-API-Key`; the browser never needs
+   the ML key.
+5. Analytics reads bounded aggregate data from PostgreSQL and enqueues
+   forecasting in a database-backed worker, so forecasts do not require the
+   browser to fetch paginated sale records.
+5. The backend calls the configured Apify actor for competitive price searches.
+   Only verified records returned by the actor are displayed.
 
-### ML Service
-- FastAPI
-- Pandas, NumPy, scikit-learn
-- SQLAlchemy + psycopg2
+## Requirements
 
-## Repository Structure
+- Node.js 18 or newer
+- npm 9 or newer
+- Python 3.10 or newer
+- PostgreSQL 13 or newer
+- Optional: an Apify account and actor authorized to collect public marketplace
+  data
 
-```
-intellistock/
-  client/                # React + Vite frontend
-  server/                # Express API server
-  ml-service/            # FastAPI ML service
-  INTEGRATION_GUIDE.js   # Billing/shop/customer integration notes
-  package.json           # Root scripts for convenience
-```
-
-## Architecture Overview
-
-1. Frontend (client) calls backend REST APIs under /api
-2. Backend handles auth, business logic, database operations, and validation
-3. Backend calls ML service endpoints (with X-API-Key) for forecasts/analytics
-4. ML service reads sales/product data and returns forecast payloads
-
-### Default Local Ports
-- Frontend: 5173 (Vite default)
-- Backend: 5000
-- ML service: 8000
-- PostgreSQL: 5432
-
-## Prerequisites
-
-- Node.js 18+
-- npm 9+
-- Python 3.10+
-- PostgreSQL 13+
-
-## Quick Start (End-to-End)
-
-## 1) Install Dependencies
-
-From the project root:
+## Installation
 
 ```bash
 npm install
 npm install --prefix client
 npm install --prefix server
-```
 
-For ML service:
-
-```bash
 cd ml-service
 python -m venv venv
-# Windows PowerShell
-.\venv\Scripts\Activate.ps1
+source venv/bin/activate              # macOS/Linux
+# .\venv\Scripts\Activate.ps1         # Windows PowerShell
 pip install -r requirements.txt
 ```
 
-## 2) Configure Environment Variables
+## Deployment
 
-Create the following files.
+For a step-by-step college demo deployment on Render, including PostgreSQL
+initialization, API/ML/frontend configuration, demo account bootstrap, sample
+data, and troubleshooting, see [DEMO_DEPLOYMENT.md](./DEMO_DEPLOYMENT.md).
 
-### server/.env
+## Environment configuration
+
+Copy each example file and adjust values for your machine:
+
+```bash
+cp server/.env.example server/.env
+cp ml-service/.env.example ml-service/.env
+cp client/.env.example client/.env.local
+```
+
+### Backend: `server/.env`
 
 ```env
-PORT=5000
+PORT=5001
 NODE_ENV=development
-
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=intellistock
-DB_USER=postgres
-DB_PASSWORD=your_db_password
-
-CORS_ORIGIN=http://localhost:5173,http://localhost:3000,http://localhost:3001
-
-# Must match ML service key
-ML_API_KEY=replace_with_secure_key
+DB_HOST=127.0.0.1
+DB_PORT=5433
+DB_NAME=intellistock_db
+DB_USER=your_postgres_user
+DB_PASSWORD=
+JWT_SECRET=use-a-long-random-secret
+ML_API_KEY=use-the-same-value-in-ml-service
+APIFY_API_TOKEN=
+APIFY_ACTOR_ID=
+APIFY_ACTOR_INPUT={}
+RAZORPAY_KEY_ID=rzp_test_your_key_id
+RAZORPAY_KEY_SECRET=your_razorpay_test_key_secret
+RAZORPAY_WEBHOOK_SECRET=your_razorpay_webhook_secret
+AI_PROVIDER=openrouter
+AI_API_KEY=your_server_side_provider_key
+AI_MODEL=google/gemma-4-31b-it:free
 ```
 
-### ml-service/.env
+An empty `DB_PASSWORD` is valid for a local PostgreSQL trust configuration.
+Use a real password in environments that require password authentication.
+Never commit `.env` files or API tokens.
+Use Razorpay Test Mode credentials for development; the secret stays on the
+backend. A customer submits a named cart at `/client`; staff/admin review it
+at `/purchase-requests`. Approval reserves stock, and the customer can then
+pay with Razorpay. The backend verifies the checkout signature and confirms
+the captured amount with Razorpay before creating the invoice or sales rows.
+Requests without configured Razorpay keys remain unpaid and are never treated
+as successful payments. Configure the Razorpay webhook URL as
+`/api/purchase-requests/webhook` using the webhook secret and enable
+`payment.captured` and `payment.failed` events.
+
+The Business Assistant is available to admin and staff users at
+`/business-assistant`. Set `AI_PROVIDER` to `openrouter`, `groq`, or `gemini`
+and provide that provider's key in `AI_API_KEY`; the key remains on the backend.
+`AI_MODEL` selects the provider's model (the example uses an OpenRouter
+tool-capable free model). The assistant uses allowlisted, parameterized backend queries and
+the existing replenishment service. Profit and slow-moving-product data follow
+admin-only reporting permissions; profit is labeled as an estimate based on
+current product costs. Requests are read-only and rate-limited.
+
+### ML service: `ml-service/.env`
+
+Use the same database values and the exact same `ML_API_KEY` as the backend.
+Set `FORECAST_FULL_RETRAIN_CHANGED_FRACTION` to control how large a share of
+changed product datasets triggers a full recalculation (default `0.35`).
+See [ML_SERVICE.md](./ML_SERVICE.md) for endpoint behavior and model details.
+
+### Client: `client/.env.local`
 
 ```env
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=intellistock
-DB_USER=postgres
-DB_PASSWORD=your_db_password
-
-# Must match server/.env
-ML_API_KEY=replace_with_secure_key
+VITE_API_URL=http://localhost:5001/api
 ```
 
-### client/.env.local
+## Database initialization
 
-```env
-VITE_API_URL=http://localhost:5000/api
-```
-
-## 3) Initialize Database
-
-Run schema scripts in PostgreSQL:
-
-- server/db/schema.sql
-- server/db/add-shop-and-customers.sql
-
-Optional utility scripts are also available in server/db and server/scripts for patching/auditing.
-
-## 4) Start Services
-
-Open 3 terminals from project root.
-
-### Terminal A: backend
+Create the database, then apply the schema and project SQL patches:
 
 ```bash
+psql -h 127.0.0.1 -p 5433 -U your_postgres_user -d intellistock_db \
+  -f server/db/schema.sql
+psql -h 127.0.0.1 -p 5433 -U your_postgres_user -d intellistock_db \
+  -f server/db/add-shop-and-customers.sql
+```
+
+The API also initializes compatible runtime tables for suppliers and purchase
+orders (`server/db/migrations/003_supplier_purchase_orders.sql`), product
+descriptions (`server/db/migrations/004_product_description.sql`), price
+history, occasion impact windows, forecast model state, forecast jobs, and
+forecast results, customer purchase requests, and their item snapshots, and
+seeds/updates the demo users on startup when the required tables exist. It
+then applies `server/db/migrations/005_inventory_intelligence.sql` after the
+customer-purchase and supplier-purchasing tables are initialized. The
+migration creates batch/movement/return tables, adds purchase-receipt expiry
+dates, and idempotently backfills positive legacy product stock into opening
+batches. Keep `products.stock_quantity` and batch quantities in sync by using
+the existing stock, POS, purchase receipt, and return workflows.
+
+## Running Orvix
+
+Open three terminals:
+
+```bash
+# Terminal 1
 npm run dev:server
-```
 
-### Terminal B: frontend
-
-```bash
+# Terminal 2
 npm run dev:client
-```
 
-### Terminal C: ML service
-
-```bash
+# Terminal 3
 cd ml-service
-# activate your virtual env first
+source venv/bin/activate
 uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-## 5) Access the App
+Useful URLs:
 
-- Frontend: http://localhost:5173
-- Backend health: http://localhost:5000/
-- DB health: http://localhost:5000/health/db
-- API docs: http://localhost:5000/api-docs
-- ML health: http://127.0.0.1:8000/
+- Application: `http://localhost:5174`
+- Backend health: `http://localhost:5001/`
+- Database health: `http://localhost:5001/health/db`
+- Swagger UI: `http://localhost:5001/api-docs`
+- ML health: `http://127.0.0.1:8000/`
 
-## Root Scripts
-
-From root package.json:
-
-- npm run dev
-  - starts frontend dev server (same as dev:client)
-- npm run dev:client
-  - starts client Vite server
-- npm run dev:server
-  - starts backend with nodemon
-- npm run start
-  - starts backend in non-watch mode
-
-## Backend API Modules
-
-Main route groups:
-
-- /api/auth
-- /api/products
-- /api/sales
-- /api/dashboard
-- /api/analytics
-- /api/reports
-- /api/admin (ML route alias)
-- /api/ml
-- /api/notifications
-- /api/audit-logs
-- /api/shop
-- /api/invoices
-
-Interactive API docs:
-- /api-docs
-- /api-docs.json
-
-## ML Integration Details
-
-The backend ML controller communicates with:
-
-- http://127.0.0.1:8000/train-model
-- http://127.0.0.1:8000/forecast
-- http://127.0.0.1:8000/product-forecast
-- trend-analysis, moving-average, seasonality-analysis, anomaly-detection, forecast-vs-actual, growth-rate
-
-Requests include header:
-
-- X-API-Key: <ML_API_KEY>
-
-If ML_API_KEY is missing or mismatched, ML routes will fail with auth/config errors.
-
-## Demo Users
-
-On backend startup, demo users are seeded/updated if database tables exist:
-
-- admin@example.com
-- staff@example.com
-- client@example.com
-
-Default password in code path:
-- password123
-
-Change these immediately in non-local environments.
-
-## Development Notes
-
-- CORS accepts localhost and 127.0.0.1 origins by default
-- Static uploads are served from /uploads
-- Security middleware includes Helmet and strict defaults
-- Product and sales routes pass through audit middleware
-
-## Production Checklist
-
-- Set strong DB credentials
-- Replace ML_API_KEY with a secure random value
-- Disable demo user seeding or change startup logic
-- Restrict CORS_ORIGIN to trusted frontend domains only
-- Use HTTPS and secure reverse proxy
-- Configure structured log shipping and rotation
-- Run database backups and migration procedures
-
-## Troubleshooting
-
-## Backend cannot connect to PostgreSQL
-
-- Verify DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD in server/.env
-- Confirm PostgreSQL service is running
-- Confirm user permissions and schema exist
-
-## Frontend cannot call API
-
-- Verify VITE_API_URL in client/.env.local
-- Confirm backend is running on expected port
-- Check browser console for CORS/network errors
-
-## ML endpoints failing
-
-- Ensure ML service is running at 127.0.0.1:8000
-- Ensure ML_API_KEY matches in both server/.env and ml-service/.env
-- Verify ML service can access the same PostgreSQL database
-
-## Build/Runtime script confusion
-
-- Root npm run dev starts frontend only
-- Start backend separately with npm run dev:server
-- Start ML service separately with uvicorn command
-
-## Useful Commands
+## Root commands
 
 ```bash
-# root
-npm run dev:client
-npm run dev:server
-
-# client
-npm run build --prefix client
-npm run preview --prefix client
-
-# server
-npm run start --prefix server
-
-# verify git status
-git status -sb
+npm run dev          # client development server
+npm run dev:client   # client development server
+npm run dev:server   # backend with nodemon
+npm run start        # backend without watch mode
+npm run seed:demo    # repeatable DEMO- dataset
+npm run seed:live-test
+npm run seed:uci-retail --prefix server -- /path/to/OnlineRetail.csv
 ```
 
-## Additional Internal References
+## Competitive pricing
 
-- Billing and customer integration notes: INTEGRATION_GUIDE.js
-- Frontend-specific details: client/README.md
+Competitive Pricing is available to authenticated `admin` and `staff` users
+at `/competitive-pricing`. A product can also open a product-specific
+comparison page from Products.
 
-## Contributing
+### Search flow
 
-1. Create a feature branch
-2. Keep commits focused and descriptive
-3. Run and verify client, server, and ML flows locally
-4. Submit PR with testing notes and impacted modules
+1. Select a product.
+2. Select one or more platforms: Amazon, Flipkart, Blinkit, Zepto, or Swiggy
+   Instamart.
+3. Click **Connect / Search Prices**.
+4. The backend sends the selected product's brand and name to the configured
+   Apify actor and forwards only the selected actor platform values.
+5. Results are normalized, relevance-checked, deduplicated by URL, sorted by
+   relevance and price, and capped at four results per platform.
 
-## License
+The matcher uses product-name terms and brand evidence. Broad categories are
+not appended to the search query because terms such as `Grocery` and `Sports`
+create unrelated marketplace results. Exact/same-brand evidence receives a
+higher score; related-brand results require multiple meaningful product terms.
+If a source returns no valid matching records, the UI shows no results rather
+than fabricated prices.
 
-This repository currently has no explicit top-level license file. Add a LICENSE file if you plan to distribute externally.
+### Result validation and limitations
+
+Each displayed result must have:
+
+- A supported platform
+- A finite non-negative price
+- An HTTP/HTTPS product URL
+- A product title/name that passes relevance matching
+
+The actor must return fields that can be mapped to platform, product name,
+price, URL, and availability. Actor schemas vary, so `APIFY_ACTOR_INPUT`
+must be compatible with the selected actor. CAPTCHA, authentication walls,
+anti-bot bypassing, and fake fallback prices are not used.
+
+### Manual price changes
+
+Selecting a competitor price only prepares a value. The price changes only
+after an authorized user confirms the update. The API:
+
+- Allows only admin/staff roles
+- Rejects invalid or negative values
+- Rejects a selling price below the product's purchase cost
+- Updates PostgreSQL transactionally
+- Records previous price, new price, user ID, and timestamp in
+  `product_price_history`
+
+The search never changes a product automatically.
+
+## Main API groups
+
+- `/api/auth` — registration, login, current user, and password workflows
+- `/api/products` — CRUD, search, filters, SKU/barcode, stock, discounts, CSV
+- `/api/sales` — sales creation and history
+- `/api/invoices` — invoice creation, retrieval, and stock-safe checkout
+- `/api/dashboard` — KPIs and dashboard analytics
+- `/api/analytics` and `/api/reports` — analytics and report data
+- `/api/ml` — authenticated backend proxy to the ML service
+- `/api/purchasing` — suppliers, purchase orders, receipts, and replenishment
+- `/api/inventory-intelligence` — batch aging/forecast overview, actual batch
+  wastage records, and invoice-linked inventory returns
+- `/api/business-assistant` — authenticated, role-filtered natural-language analytics
+- `/api/customer-shopping` — customer-only product chat and validated cart snapshots
+- `/api/occasions` — admin occasion and category mapping management
+- `/api/competitive-pricing` — Apify searches and authorized price updates
+- `/api/notifications` — role-filtered notifications and read state
+- `/api/audit-logs` — admin audit history
+- `/api/shop` — shop profile and customer management
+
+Use Swagger for exact request and response schemas.
+
+## Demo accounts
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@example.com` | `password123` |
+| Staff | `staff@example.com` | `password123` |
+| Customer | `client@example.com` | `password123` |
+
+Change demo credentials before using the application outside local testing.
+
+## Testing
+
+See [TESTING_GUIDE.md](./TESTING_GUIDE.md) for seed data, role-based
+workflows, ML checks, competitive pricing checks, and reset behavior.
+See [client/README.md](./client/README.md) for frontend-specific development
+and build commands.
+
+Inventory Intelligence unit tests:
+
+```bash
+node --test server/tests/inventory-intelligence.test.js server/tests/inventory-intelligence-routes.test.js server/tests/inventory-batch-workflows.test.js server/tests/uci-online-retail.test.js
+```
+
+The return API records inventory disposition only; it does not process a
+payment refund. Overstock and wastage projections are advisory and do not
+automatically change prices or create supplier orders.

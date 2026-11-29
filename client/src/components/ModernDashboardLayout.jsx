@@ -6,6 +6,7 @@ import {
   Package,
   SlidersHorizontal,
   ShoppingCart,
+  ClipboardCheck,
   BarChart3,
   FileText,
   LogOut,
@@ -16,8 +17,6 @@ import {
   ChevronDown,
   Zap,
   Search,
-  Settings,
-  HelpCircle,
   Moon,
   Sun,
   ChevronRight,
@@ -25,9 +24,16 @@ import {
   Building2,
   TrendingUp,
   AlertTriangle,
+  Tags,
+  Truck,
+  Bot,
+  BrainCircuit,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react'
+import { APP_NAME } from '../config'
+import api from '../api/axios'
+import { clearAuthToken } from '../api/authStorage'
 
 export function ModernDashboardLayout({ children }) {
   const navigate = useNavigate()
@@ -80,25 +86,34 @@ export function ModernDashboardLayout({ children }) {
       admin: [
         { icon: LayoutDashboard, label: 'Dashboard',      path: '/admin',           group: 'Overview' },
         { icon: BarChart3,       label: 'Analytics',      path: '/analytics',       group: 'Insights' },
+        { icon: Tags,            label: 'Competitive Pricing', path: '/competitive-pricing', group: 'Insights' },
         { icon: FileText,        label: 'Reports',        path: '/reports',         group: 'Insights' },
         { icon: Building2,       label: 'Company',        path: '/company-profile', group: 'Insights' },
+        { icon: Bot,             label: 'Business Assistant', path: '/business-assistant', group: 'Insights' },
         { icon: Package,         label: 'Products',       path: '/products',        group: 'Operations' },
+        { icon: Truck,           label: 'Purchasing',     path: '/purchasing',      group: 'Operations' },
+        { icon: ClipboardCheck, label: 'Purchase approvals', path: '/purchase-requests', group: 'Operations' },
         { icon: TrendingUp,      label: 'Sales History',  path: '/sales',           group: 'Operations' },
         { icon: ShoppingCart,    label: 'Billing / POS',  path: '/billing',         group: 'Operations' },
         { icon: SlidersHorizontal,label:'Inventory',      path: '/inventory',       group: 'Operations' },
+        { icon: BrainCircuit,    label: 'Inventory intelligence', path: '/inventory-intelligence', group: 'Insights' },
       ],
       staff: [
         { icon: LayoutDashboard,  label: 'Dashboard',    path: '/staff',           group: 'Overview' },
         { icon: Building2,        label: 'Company',      path: '/company-profile', group: 'Operations' },
+        { icon: Bot,              label: 'Business Assistant', path: '/business-assistant', group: 'Operations' },
+        { icon: Tags,              label: 'Competitive Pricing', path: '/competitive-pricing', group: 'Operations' },
         { icon: Package,          label: 'Products',     path: '/products',        group: 'Operations' },
+        { icon: Truck,            label: 'Purchasing',   path: '/purchasing',      group: 'Operations' },
+        { icon: ClipboardCheck,   label: 'Purchase approvals', path: '/purchase-requests', group: 'Operations' },
         { icon: TrendingUp,       label: 'Sales History',path: '/sales',           group: 'Operations' },
         { icon: ShoppingCart,     label: 'Billing / POS',path: '/billing',         group: 'Operations' },
         { icon: SlidersHorizontal,label: 'Inventory',   path: '/inventory',       group: 'Operations' },
+        { icon: BrainCircuit,    label: 'Inventory intelligence', path: '/inventory-intelligence', group: 'Operations' },
       ],
       customer: [
         { icon: Home,         label: 'Home',       path: '/client',  group: 'Main' },
-        { icon: Package,      label: 'Products',   path: '/products',group: 'Shop' },
-        { icon: ShoppingCart, label: 'My Orders',  path: '/billing', group: 'Shop' },
+        { icon: User,         label: 'Profile',    path: '/profile', group: 'Account' },
       ]
     }
     return items[user.role] || items.customer
@@ -113,19 +128,77 @@ export function ModernDashboardLayout({ children }) {
   }, {})
 
   const isActive = (path) => location.pathname === path || location.pathname.startsWith(path + '/')
+  const routeLabel = location.pathname.split('/')[1]
+    ?.replace(/-/g, ' ')
+    .replace(/\b\w/g, character => character.toUpperCase())
+  const currentSection = menuItems.find(item => isActive(item.path))?.label
+    || routeLabel
+    || 'Dashboard'
 
   const handleLogout = () => {
-    localStorage.removeItem('token')
+    clearAuthToken()
     localStorage.removeItem('user')
     navigate('/login')
   }
 
-  const notifications = [
-    { id: 1, title: 'Low Stock Alert',  message: '5 products are below reorder level', time: '5 min ago',  unread: true,  type: 'warning' },
-    { id: 2, title: 'New Order',        message: 'Order #1234 has been placed',        time: '15 min ago', unread: true,  type: 'success' },
-    { id: 3, title: 'System Update',    message: 'IntelliStock v2.0 is deployed',      time: '1 hour ago', unread: false, type: 'info' },
-  ]
-  const unreadCount = notifications.filter(n => n.unread).length
+  const [notifications, setNotifications] = useState([])
+  const [notificationsLoading, setNotificationsLoading] = useState(false)
+  const [notificationsError, setNotificationsError] = useState('')
+  const unreadCount = notifications.filter(n => !n.is_read).length
+
+  const fetchNotifications = async () => {
+    try {
+      setNotificationsLoading(true)
+      setNotificationsError('')
+      const response = await api.get('/notifications')
+      setNotifications((response.data.notifications || []).slice(0, 10))
+    } catch (error) {
+      setNotificationsError('Notifications could not be loaded.')
+    } finally {
+      setNotificationsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    fetchNotifications()
+  }, [])
+
+  useEffect(() => {
+    if (!notificationsOpen) return
+    fetchNotifications()
+    const interval = window.setInterval(fetchNotifications, 30000)
+    return () => window.clearInterval(interval)
+  }, [notificationsOpen])
+
+  const markNotificationRead = async (id) => {
+    try {
+      await api.put(`/notifications/${id}/read`)
+      setNotifications(current => current.map(item => item.id === id ? { ...item, is_read: true } : item))
+    } catch {
+      setNotificationsError('Notification could not be updated.')
+    }
+  }
+
+  const markAllNotificationsRead = async () => {
+    try {
+      await api.put('/notifications/read-all')
+      setNotifications(current => current.map(item => ({ ...item, is_read: true })))
+    } catch {
+      setNotificationsError('Notifications could not be updated.')
+    }
+  }
+
+  const notificationType = (message) => {
+    const text = String(message || '').toLowerCase()
+    if (text.includes('low stock') || text.includes('expiry') || text.includes('alert')) return 'warning'
+    if (text.includes('order') || text.includes('sale') || text.includes('success')) return 'success'
+    return 'info'
+  }
+
+  const notificationTitle = (message) => {
+    const type = notificationType(message)
+    return type === 'warning' ? 'Attention needed' : type === 'success' ? 'Activity update' : 'Workspace update'
+  }
 
   const notifIconBg = { warning: 'bg-warning-100 dark:bg-warning-900/30 text-warning-600',
                         success: 'bg-success-100 dark:bg-success-900/30 text-success-600',
@@ -134,29 +207,13 @@ export function ModernDashboardLayout({ children }) {
   const SidebarContent = ({ collapsed }) => (
     <>
       {/* Logo */}
-      <div className="flex items-center gap-3 px-5 py-5 border-b border-gray-100 dark:border-slate-800">
-        <div className="w-9 h-9 bg-gradient-to-br from-primary-600 to-primary-400 rounded-xl flex items-center justify-center flex-shrink-0 shadow-primary">
-          <Zap className="w-4.5 h-4.5 text-white" size={18} />
-        </div>
-        <AnimatePresence mode="wait">
-          {!collapsed && (
-            <motion.div
-              key="brand"
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -10 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-col min-w-0"
-            >
-              <span className="font-bold text-base text-gray-900 dark:text-slate-100 tracking-tight leading-none">
-                IntelliStock
-              </span>
-              <span className="text-[10px] text-gray-400 dark:text-slate-500 font-medium mt-0.5 leading-none">
-                Inventory Pro
-              </span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      <div className={`flex items-center ${collapsed ? 'justify-center px-4' : 'px-5'} py-4 border-b border-gray-100 dark:border-slate-800`}>
+        <img
+          src="/orvix-logo.png"
+          alt={`${APP_NAME} — Smarter Stock. Stronger Business.`}
+          title={APP_NAME}
+          className={collapsed ? 'h-9 w-9 object-cover object-left' : 'h-12 w-[138px] object-contain'}
+        />
       </div>
 
       {/* Navigation */}
@@ -237,17 +294,17 @@ export function ModernDashboardLayout({ children }) {
   )
 
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-slate-100 overflow-hidden">
+    <div className="orvix-shell flex h-screen overflow-hidden">
 
       {/* ── Desktop Sidebar ── */}
       <motion.aside
         initial={false}
         animate={{ width: sidebarOpen ? 264 : 72 }}
         transition={{ duration: 0.25, ease: 'easeInOut' }}
-        className="hidden md:flex flex-col bg-white dark:bg-dark-card border-r border-gray-100 dark:border-slate-800 shadow-sm z-40 overflow-hidden flex-shrink-0"
+        className="orvix-sidebar hidden md:flex flex-col bg-white dark:bg-dark-card border-r border-gray-100 dark:border-slate-800 z-40 overflow-hidden flex-shrink-0"
       >
         {/* Top gradient accent bar */}
-        <div className="h-0.5 bg-gradient-to-r from-primary-600 via-primary-400 to-accent-500 flex-shrink-0" />
+        <div className="h-px bg-primary-600 flex-shrink-0" />
         <SidebarContent collapsed={!sidebarOpen} />
       </motion.aside>
 
@@ -271,7 +328,7 @@ export function ModernDashboardLayout({ children }) {
               transition={{ duration: 0.25, ease: 'easeInOut' }}
               className="fixed left-0 top-0 h-full w-[264px] flex flex-col bg-white dark:bg-dark-card border-r border-gray-100 dark:border-slate-800 shadow-xl z-50 md:hidden"
             >
-              <div className="h-0.5 bg-gradient-to-r from-primary-600 via-primary-400 to-accent-500 flex-shrink-0" />
+              <div className="h-px bg-primary-600 flex-shrink-0" />
               <SidebarContent collapsed={false} />
             </motion.aside>
           </>
@@ -282,7 +339,7 @@ export function ModernDashboardLayout({ children }) {
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
 
         {/* ── Topbar / Navbar ── */}
-        <header className="flex-shrink-0 h-16 bg-white dark:bg-dark-card border-b border-gray-100 dark:border-slate-800 shadow-sm sticky top-0 z-30">
+        <header className="orvix-topbar flex-shrink-0 h-16 bg-white dark:bg-dark-card border-b border-gray-100 dark:border-slate-800 sticky top-0 z-30">
           <div className="h-full px-4 flex items-center justify-between gap-4">
 
             {/* Left: Toggle + Search */}
@@ -325,6 +382,13 @@ export function ModernDashboardLayout({ children }) {
                       placeholder="Search anything..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && searchQuery.trim()) {
+                          const target = user.role === 'customer' ? '/client' : '/products'
+                          navigate(`${target}?search=${encodeURIComponent(searchQuery.trim())}`)
+                          setSearchOpen(false)
+                        }
+                      }}
                       className="input pl-9 pr-9 py-2 text-sm"
                     />
                     <button
@@ -352,6 +416,12 @@ export function ModernDashboardLayout({ children }) {
 
             {/* Right: Actions */}
             <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                onClick={() => navigate(user.role === 'customer' ? '/profile' : '/products')}
+                className="btn-primary hidden sm:inline-flex px-3 py-2 text-xs"
+              >
+                <Zap size={14} /> {user.role === 'customer' ? 'My profile' : 'Quick action'}
+              </button>
 
               {/* Dark mode toggle */}
               <button
@@ -396,30 +466,39 @@ export function ModernDashboardLayout({ children }) {
                         )}
                       </div>
                       <div className="max-h-80 overflow-y-auto divide-y divide-gray-50 dark:divide-slate-700/60">
-                        {notifications.map((n) => (
+                        {notificationsLoading ? (
+                          <div className="px-4 py-8 text-center text-sm text-gray-500 dark:text-slate-400">
+                            <span className="spinner mx-auto mb-2 block" />Loading notifications...
+                          </div>
+                        ) : notificationsError ? (
+                          <div className="px-4 py-8 text-center text-sm text-danger-600 dark:text-danger-400">{notificationsError}</div>
+                        ) : notifications.length ? notifications.map((n) => (
                           <div
                             key={n.id}
-                            className={`px-4 py-3.5 flex items-start gap-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors ${n.unread ? 'bg-primary-50/40 dark:bg-primary-950/20' : ''}`}
+                            onClick={() => !n.is_read && markNotificationRead(n.id)}
+                            className={`px-4 py-3.5 flex items-start gap-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors ${!n.is_read ? 'bg-primary-50/40 dark:bg-primary-950/20' : ''}`}
                           >
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${notifIconBg[n.type] || notifIconBg.info}`}>
-                              {n.type === 'warning' ? <AlertTriangle size={14} />
-                               : n.type === 'success' ? <ShoppingCart size={14} />
+                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${notifIconBg[notificationType(n.message)] || notifIconBg.info}`}>
+                              {notificationType(n.message) === 'warning' ? <AlertTriangle size={14} />
+                               : notificationType(n.message) === 'success' ? <ShoppingCart size={14} />
                                : <Bell size={14} />}
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-sm font-medium text-gray-900 dark:text-slate-100 truncate">{n.title}</p>
-                                {n.unread && <div className="w-1.5 h-1.5 bg-primary-500 rounded-full flex-shrink-0" />}
+                                <p className="text-sm font-medium text-gray-900 dark:text-slate-100 truncate">{notificationTitle(n.message)}</p>
+                                {!n.is_read && <div className="w-1.5 h-1.5 bg-primary-500 rounded-full flex-shrink-0" />}
                               </div>
                               <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.message}</p>
-                              <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-1">{n.time}</p>
+                              <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                             </div>
                           </div>
-                        ))}
+                        )) : (
+                          <div className="px-4 py-8 text-center text-sm text-gray-500 dark:text-slate-400">You’re all caught up.</div>
+                        )}
                       </div>
                       <div className="px-4 py-3 border-t border-gray-100 dark:border-slate-700">
-                        <button className="text-xs text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700 dark:hover:text-primary-300 transition-colors">
-                          View all notifications →
+                        <button onClick={markAllNotificationsRead} disabled={!unreadCount} className="text-xs text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700 dark:hover:text-primary-300 disabled:opacity-50 transition-colors">
+                          Mark all as read
                         </button>
                       </div>
                     </motion.div>
@@ -483,8 +562,6 @@ export function ModernDashboardLayout({ children }) {
                           ...(user.role === 'admin' || user.role === 'staff')
                             ? [{ icon: Building2, label: 'Company Profile', path: '/company-profile' }]
                             : [],
-                          { icon: Settings, label: 'Settings', path: '/settings' },
-                          { icon: HelpCircle, label: 'Help Center', path: '/help' },
                         ].map(item => (
                           <button
                             key={item.label}
@@ -517,15 +594,29 @@ export function ModernDashboardLayout({ children }) {
         </header>
 
         {/* ── Page Content ── */}
-        <main className="flex-1 overflow-auto bg-gray-50 dark:bg-dark-bg">
+        <main className="orvix-content flex-1 overflow-auto">
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-            className="p-5 md:p-6 lg:p-8 max-w-screen-xl mx-auto w-full min-h-full"
+            className="p-5 md:p-6 lg:p-8 max-w-[1440px] mx-auto w-full min-h-full"
           >
-            {children}
+            <div aria-label="Breadcrumb" className="mb-5 flex items-center gap-2 text-xs font-medium text-gray-400 dark:text-slate-500">
+              <Home size={13} />
+              <span>Workspace</span>
+              <ChevronRight size={13} />
+              <span className="text-gray-600 dark:text-slate-300">{currentSection}</span>
+            </div>
+            <motion.div
+              key={`page-${location.pathname}`}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+              className="orvix-page"
+            >
+              {children}
+            </motion.div>
           </motion.div>
         </main>
       </div>

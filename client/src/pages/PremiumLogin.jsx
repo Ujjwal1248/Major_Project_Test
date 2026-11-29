@@ -119,7 +119,7 @@ function PremiumLogin() {
             <Zap className="w-8 h-8 text-white" />
           </motion.div>
           <h1 className="text-4xl font-bold bg-gradient-to-r from-indigo-300 via-purple-300 to-pink-300 bg-clip-text text-transparent mb-3">
-            IntelliStock
+            Orvix
           </h1>
           <p className="text-slate-400 text-sm">Smart Inventory Management Platform</p>
         </motion.div>

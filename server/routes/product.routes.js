@@ -4,16 +4,21 @@ const multer = require('multer');
 const sharp = require('sharp');
 const { v4: uuidv4 } = require('uuid');
 const logger = require("../utils/logger");
+const fs = require("fs");
+const path = require("path");
 const productController = require("../controllers/product.controller");
 const verifyToken = require("../middleware/auth.middleware");
 const authorizeRoles = require("../middleware/role.middleware");
 const { validate } = require("../middleware/validate.middleware");
 const { productSchema, applyDiscountSchema, filterProductsSchema } = require("../validation/validation");
 
+const uploadsDirectory = path.resolve(__dirname, "..", "uploads");
+fs.mkdirSync(uploadsDirectory, { recursive: true });
+
 // Configure storage with UUID filenames and sharp optimization
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, 'uploads/');
+    cb(null, uploadsDirectory);
   },
   filename: (req, file, cb) => {
     const ext = file.mimetype.split('/')[1]; // jpeg, png, webp
@@ -46,7 +51,7 @@ const compressImage = async (req, res, next) => {
 
   try {
     const filename = req.file.filename;
-    const filepath = `uploads/${filename}`;
+    const filepath = path.join(uploadsDirectory, filename);
 
     // Compress and convert to webp for better performance
     await sharp(filepath)
@@ -120,6 +125,13 @@ router.put(
   compressImage,
   validate(productSchema),
   productController.updateProduct
+);
+
+router.patch(
+  "/:id/stock",
+  verifyToken,
+  authorizeRoles("staff", "admin"),
+  productController.updateProductStock
 );
 
 /* ================= DELETE PRODUCT ================= */

@@ -28,11 +28,26 @@ const loginSchema = Joi.object({
   password: Joi.string().required()
 });
 
+const changePasswordSchema = Joi.object({
+  currentPassword: Joi.string().required(),
+  newPassword: Joi.string()
+    .min(8)
+    .pattern(new RegExp('^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)'))
+    .required()
+    .messages({
+      'string.min': 'Password must be at least 8 characters',
+      'string.pattern.base': 'Password must contain uppercase, lowercase, and number',
+      'any.required': 'New password is required'
+    })
+});
+
 // Product
 const productSchema = Joi.object({
   name: Joi.string().min(2).max(255).required(),
+  sku: Joi.string().max(100).optional().allow(''),
   category: Joi.string().max(100).optional().allow(''),
   brand: Joi.string().max(100).optional().allow(''),
+  description: Joi.string().max(2000).optional().allow(''),
   cost_price: Joi.number().min(0).precision(2).required()
     .messages({
       'number.min': 'Cost price cannot be negative',
@@ -82,6 +97,7 @@ const filterProductsSchema = Joi.object({
 module.exports = {
   registerSchema,
   loginSchema,
+  changePasswordSchema,
   productSchema,
   applyDiscountSchema,
   saleSchema,

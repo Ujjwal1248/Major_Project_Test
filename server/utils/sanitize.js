@@ -18,13 +18,14 @@ const stripHtml = (input) => {
  * @returns {Object} - Sanitized product data
  */
 const sanitizeProductData = (data) => {
-  const { name, category, brand, sku } = data;
+  const { name, category, brand, sku, description } = data;
   return {
     ...data,
     name: name ? stripHtml(name).trim() : name,
     category: category ? stripHtml(category).trim() : category,
     brand: brand ? stripHtml(brand).trim() : brand,
-    sku: sku ? stripHtml(sku).trim() : sku
+    sku: sku ? stripHtml(sku).trim() : sku,
+    description: description ? stripHtml(description).trim() : description
   };
 };
 

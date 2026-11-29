@@ -1,7 +1,8 @@
 import os
+import hashlib
 from pathlib import Path
-from typing import Optional
-from datetime import datetime
+from typing import Optional, Dict, Any
+from datetime import date, datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 
@@ -9,12 +10,21 @@ env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path)
 
 from fastapi import FastAPI, HTTPException, Header, Depends
+from pydantic import BaseModel
 import pandas as pd
 import numpy as np
 import joblib
 from sklearn.linear_model import LinearRegression
+from sqlalchemy import text
 
 from database import engine
+from forecasting import (
+    eligible_for_forecast,
+    forecast_history_signature,
+    forecast_history_start,
+    forecast_product,
+    estimate_historical_event_effect,
+)
 
 app = FastAPI(title="IntelliStock ML Service")
 
@@ -192,6 +202,504 @@ def product_forecast(_auth=Depends(require_api_key)):
             "sufficient_products": len(forecasts),
             "generated_at": datetime.utcnow().isoformat() + "Z"
         }
+    }
+
+
+class ForecastRegenerationRequest(BaseModel):
+    horizon_days: int = 30
+    product_id: Optional[int] = None
+    full_retrain: bool = False
+
+
+def _ensure_forecast_model_table():
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE IF NOT EXISTS forecast_model_state (
+              product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+              model_version INTEGER NOT NULL DEFAULT 1,
+              dataset_signature VARCHAR(64) NOT NULL,
+              trained_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              trained_date DATE NOT NULL,
+              history_start DATE,
+              history_end DATE,
+              history_days INTEGER NOT NULL DEFAULT 0,
+              active_days INTEGER NOT NULL DEFAULT 0,
+              slope DOUBLE PRECISION NOT NULL,
+              intercept DOUBLE PRECISION NOT NULL,
+              validation_mae DOUBLE PRECISION,
+              method VARCHAR(100) NOT NULL,
+              metrics JSONB NOT NULL DEFAULT '{}'::jsonb
+            )
+            """
+        )
+
+
+
+
+
+def _event_adjustments(category_daily: pd.DataFrame, as_of: date, horizon_days: int):
+    try:
+        event_rows = pd.read_sql(
+            text(
+                """
+                SELECT o.id, o.name, o.occasion_date, o.active,
+                       COALESCE(o.region, '') AS region,
+                       COALESCE(o.pre_event_days, 7) AS pre_event_days,
+                       COALESCE(o.post_event_days, 7) AS post_event_days,
+                       COALESCE(array_agg(m.category)
+                         FILTER (WHERE m.category IS NOT NULL), '{}') AS categories
+                FROM occasions o
+                LEFT JOIN occasion_category_mappings m ON m.occasion_id = o.id
+                WHERE o.active = TRUE
+                  AND o.occasion_date - COALESCE(o.pre_event_days, 7) <= :forecast_end
+                  AND o.occasion_date + COALESCE(o.post_event_days, 7) >= :forecast_start
+                GROUP BY o.id
+                ORDER BY o.occasion_date
+                """
+            ),
+            engine,
+            params={
+                "forecast_start": as_of + timedelta(days=1),
+                "forecast_end": as_of + timedelta(days=horizon_days),
+            },
+        )
+        historic_event_rows = pd.read_sql(
+            text(
+                """
+                SELECT o.name, o.occasion_date, COALESCE(o.region, '') AS region,
+                       COALESCE(o.pre_event_days, 7) AS pre_event_days,
+                       COALESCE(o.post_event_days, 7) AS post_event_days,
+                       m.category
+                FROM occasions o
+                JOIN occasion_category_mappings m ON m.occasion_id = o.id
+                WHERE o.occasion_date < :as_of
+                """
+            ),
+            engine,
+            params={"as_of": as_of},
+        )
+        shop = pd.read_sql(
+            text("SELECT city, state FROM shop_details ORDER BY created_at DESC LIMIT 1"),
+            engine,
+        )
+    except Exception as exc:
+        # A missing optional calendar must not make non-event forecasting fail.
+        return [], {}, f"Event calendar unavailable: {exc}"
+
+    location_terms = set()
+    if not shop.empty:
+        location_terms = {
+            str(value).strip().lower()
+            for value in (shop.iloc[0].get("city"), shop.iloc[0].get("state"))
+            if value and str(value).strip()
+        }
+
+    daily_by_category = {}
+    if not category_daily.empty:
+        for category, rows in category_daily.groupby("category"):
+            daily_by_category[str(category).strip().lower()] = {
+                row.sale_date: float(row.quantity)
+                for row in rows.itertuples()
+            }
+
+    adjustments = {}
+    upcoming = []
+    for event in event_rows.to_dict(orient="records"):
+        region = str(event["region"] or "").strip().lower()
+        if region and not any(term in region or region in term for term in location_terms):
+            continue
+
+        event_date = pd.Timestamp(event["occasion_date"]).date()
+        event_start = event_date - timedelta(days=int(event["pre_event_days"]))
+        event_end = event_date + timedelta(days=int(event["post_event_days"]))
+        categories = [str(category) for category in (event["categories"] or [])]
+        category_effects = []
+        for category in categories:
+            category_sales = daily_by_category.get(category.strip().lower(), {})
+            history = historic_event_rows[
+                (historic_event_rows["name"].str.lower() == str(event["name"]).lower())
+                & (historic_event_rows["category"].str.lower() == category.lower())
+            ]
+            evidence = estimate_historical_event_effect(
+                category_sales,
+                history.to_dict(orient="records"),
+                location_terms,
+            )
+            effect = evidence["effect"]
+            if effect:
+                adjustments.setdefault(category.strip().lower(), []).append(
+                    {
+                        "event_id": int(event["id"]),
+                        "name": event["name"],
+                        "start": event_start.isoformat(),
+                        "end": event_end.isoformat(),
+                        **effect,
+                    }
+                )
+            category_effects.append({"category": category, **(effect or {
+                "multiplier": None,
+                "change_percent": None,
+                "evidence_occurrences": evidence["evidence_occurrences"],
+                "evidence_days": evidence["evidence_days"],
+                "evidence_type": "insufficient_historical_evidence",
+            })})
+        upcoming.append(
+            {
+                "id": int(event["id"]),
+                "name": event["name"],
+                "date": event_date.isoformat(),
+                "region": event["region"] or None,
+                "categories": category_effects,
+            }
+        )
+    return upcoming, adjustments, None
+
+
+@app.post("/regenerate-forecasts")
+def regenerate_forecasts(
+    request: ForecastRegenerationRequest,
+    _auth=Depends(require_api_key),
+):
+    if request.horizon_days not in (7, 15, 30, 90):
+        raise HTTPException(status_code=422, detail="horizon_days must be 7, 15, 30, or 90")
+    if request.product_id is not None and request.product_id <= 0:
+        raise HTTPException(status_code=422, detail="product_id must be a positive integer")
+
+    _ensure_forecast_model_table()
+    product_params: Dict[str, Any] = {}
+    product_filter = ""
+    if request.product_id is not None:
+        product_filter = "AND id = :product_id"
+        product_params["product_id"] = request.product_id
+
+    products = pd.read_sql(
+        text(
+            f"""
+            SELECT id, name, category, stock_quantity, reorder_level
+            FROM products
+            WHERE is_active = TRUE {product_filter}
+            ORDER BY id
+            """
+        ),
+        engine,
+        params=product_params,
+    )
+    if products.empty:
+        raise HTTPException(
+            status_code=404 if request.product_id else 422,
+            detail="No active products found for forecast",
+        )
+
+    product_ids = [int(value) for value in products["id"].tolist()]
+    sales_rows = pd.read_sql(
+        text(
+            """
+            SELECT s.product_id, p.category, s.sale_date::date AS sale_date,
+                   SUM(s.quantity)::float AS quantity
+            FROM sales s
+            JOIN products p ON p.id = s.product_id
+            WHERE s.sale_date IS NOT NULL
+              AND s.sale_date::date <= CURRENT_DATE
+              AND s.quantity > 0
+            GROUP BY s.product_id, p.category, s.sale_date::date
+            ORDER BY s.product_id, s.sale_date::date
+            """
+        ),
+        engine,
+    )
+    invalid_rows = pd.read_sql(
+        text(
+            """
+            SELECT COUNT(*) AS invalid_rows
+            FROM sales
+            WHERE sale_date IS NULL OR quantity IS NULL OR quantity <= 0
+            """
+        ),
+        engine,
+    )
+    duplicate_candidates = pd.read_sql(
+        text(
+            """
+            SELECT COUNT(*) AS duplicate_groups
+            FROM (
+              SELECT product_id, sale_date, quantity, total_amount
+              FROM sales
+              GROUP BY product_id, sale_date, quantity, total_amount
+              HAVING COUNT(*) > 1
+            ) duplicate_rows
+            """
+        ),
+        engine,
+    )
+    model_rows = pd.read_sql(text("SELECT * FROM forecast_model_state"), engine)
+    models = {
+        int(row["product_id"]): row
+        for row in model_rows.to_dict(orient="records")
+    }
+
+    as_of = pd.read_sql(text("SELECT CURRENT_DATE AS as_of"), engine).iloc[0]["as_of"]
+    as_of = pd.Timestamp(as_of).date()
+    selected_sales = sales_rows[sales_rows["product_id"].isin(product_ids)]
+    daily_by_product = {
+        int(product_id): rows[["sale_date", "quantity"]].copy()
+        for product_id, rows in selected_sales.groupby("product_id")
+    }
+    signatures = {
+        product_id: forecast_history_signature(
+            daily_by_product.get(product_id, pd.DataFrame()), as_of
+        )
+        for product_id in product_ids
+    }
+    eligible_products = [
+        product_id for product_id in product_ids
+        if eligible_for_forecast(daily_by_product.get(product_id, pd.DataFrame()), as_of)
+    ]
+    changed_products = [
+        product_id for product_id in eligible_products
+        if (
+            product_id not in models
+            or models[product_id]["dataset_signature"] != signatures[product_id]
+            or pd.Timestamp(models[product_id]["history_start"]).date()
+            != forecast_history_start(daily_by_product.get(product_id, pd.DataFrame()), as_of)
+        )
+    ]
+    changed_fraction = (
+        len(changed_products) / len(eligible_products) if eligible_products else 0
+    )
+    retrain_threshold = min(
+        1.0,
+        max(0.01, float(os.getenv("FORECAST_FULL_RETRAIN_CHANGED_FRACTION", "0.35"))),
+    )
+    full_retrain = request.full_retrain or (
+        bool(models) and changed_fraction >= retrain_threshold
+    )
+    update_mode = (
+        "full_retraining" if full_retrain
+        else "product_recalculation" if changed_products
+        else "model_reuse"
+    )
+
+    product_lookup = {
+        int(row["id"]): row
+        for row in products.to_dict(orient="records")
+    }
+    forecast_rows = []
+    model_updates = []
+    insufficient_products = []
+    for product_id in product_ids:
+        daily = daily_by_product.get(product_id, pd.DataFrame(columns=["sale_date", "quantity"]))
+        if not eligible_for_forecast(daily, as_of):
+            insufficient_products.append(
+                {
+                    "product_id": product_id,
+                    "product_name": product_lookup[product_id]["name"],
+                    "history_days": (
+                        (as_of - min(daily["sale_date"])).days + 1 if not daily.empty else 0
+                    ),
+                    "active_days": len(daily),
+                }
+            )
+            continue
+
+        existing = models.get(product_id)
+        can_reuse = (
+            not full_retrain
+            and existing is not None
+            and existing["dataset_signature"] == signatures[product_id]
+            and pd.Timestamp(existing["history_start"]).date()
+            == forecast_history_start(daily, as_of)
+        )
+        model_parameters = (
+            {"slope": existing["slope"], "intercept": existing["intercept"]}
+            if can_reuse else None
+        )
+        forecast = forecast_product(
+            daily,
+            request.horizon_days,
+            as_of,
+            model_parameters=model_parameters,
+            stored_validation_mae=(
+                existing["validation_mae"] if can_reuse else None
+            ),
+        )
+        if not forecast["sufficient_data"]:
+            insufficient_products.append(
+                {
+                    "product_id": product_id,
+                    "product_name": product_lookup[product_id]["name"],
+                    "history_days": forecast["history_days"],
+                    "active_days": forecast["active_days"],
+                    "reason": forecast["reason"],
+                }
+            )
+            continue
+
+        old_model_version = int(existing["model_version"]) if existing else 0
+        if not can_reuse:
+            model_updates.append(
+                {
+                    "product_id": product_id,
+                    "model_version": old_model_version + 1,
+                    "dataset_signature": signatures[product_id],
+                    "trained_date": as_of,
+                    "history_start": forecast["history_start"],
+                    "history_end": forecast["history_end"],
+                    "history_days": forecast["history_days"],
+                    "active_days": forecast["active_days"],
+                    "slope": forecast["slope"],
+                    "intercept": forecast["intercept"],
+                    "validation_mae": forecast["validation_mae"],
+                    "method": forecast["method"],
+                    "metrics": {
+                        "validation_mae": forecast["validation_mae"],
+                        "outlier_days_winsorized_for_fit": forecast[
+                            "outlier_days_winsorized_for_fit"
+                        ],
+                    },
+                }
+            )
+
+        product = product_lookup[product_id]
+        forecast_rows.append(
+            {
+                "product_id": product_id,
+                "product_name": product["name"],
+                "category": product["category"] or "Uncategorized",
+                "stock_quantity": int(product["stock_quantity"]),
+                "reorder_level": int(product["reorder_level"] or 0),
+                **forecast,
+                "model_version": old_model_version + (0 if can_reuse else 1),
+                "model_reused": can_reuse,
+                "dataset_signature": signatures[product_id],
+            }
+        )
+
+    category_daily = (
+        sales_rows.groupby(["category", "sale_date"], as_index=False)["quantity"].sum()
+        if not sales_rows.empty else pd.DataFrame(columns=["category", "sale_date", "quantity"])
+    )
+    upcoming_events, event_adjustments, event_calendar_warning = _event_adjustments(
+        category_daily, as_of, request.horizon_days
+    )
+
+    for forecast in forecast_rows:
+        category_key = str(forecast["category"]).strip().lower()
+        impacts = event_adjustments.get(category_key, [])
+        changed_dates = []
+        adjusted_total = 0.0
+        for daily_value in forecast["daily_values"]:
+            forecast_date = date.fromisoformat(daily_value["date"])
+            active_impacts = [
+                impact for impact in impacts
+                if date.fromisoformat(impact["start"]) <= forecast_date
+                <= date.fromisoformat(impact["end"])
+            ]
+            chosen_impact = max(
+                active_impacts,
+                key=lambda impact: abs(impact["multiplier"] - 1),
+                default=None,
+            )
+            adjusted = daily_value["predicted"]
+            if chosen_impact:
+                adjusted *= chosen_impact["multiplier"]
+                changed_dates.append(chosen_impact["name"])
+            daily_value["event_adjusted"] = round(float(adjusted), 2)
+            adjusted_total += adjusted
+        forecast["base_forecast_total"] = forecast["forecast_total"]
+        forecast["event_adjusted_total"] = round(float(adjusted_total), 2)
+        forecast["forecast_total"] = forecast["event_adjusted_total"]
+        forecast["event_factors_applied"] = sorted(set(changed_dates))
+
+        stock = forecast["stock_quantity"]
+        cumulative = 0.0
+        stockout_in_days = None
+        for index, value in enumerate(forecast["daily_values"], start=1):
+            cumulative += value["event_adjusted"]
+            if cumulative >= stock and stockout_in_days is None:
+                stockout_in_days = index
+        forecast["stockout_in_days"] = stockout_in_days
+        forecast["recommended_reorder_quantity"] = max(
+            0,
+            int(np.ceil(forecast["forecast_total"] - stock)),
+            forecast["reorder_level"] - stock,
+        )
+        forecast["recommendation_reason"] = (
+            "Forecast demand or reorder level exceeds current stock"
+            if forecast["recommended_reorder_quantity"] > 0
+            else "Current stock covers the selected forecast horizon"
+        )
+
+    global_signature = hashlib.sha256(
+        "|".join(
+            f"{product_id}:{signatures[product_id]}"
+            for product_id in sorted(signatures)
+        ).encode("utf-8")
+    ).hexdigest()
+    if model_updates:
+        with engine.begin() as connection:
+            for update in model_updates:
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO forecast_model_state
+                          (product_id, model_version, dataset_signature, trained_date,
+                           history_start, history_end, history_days, active_days,
+                           slope, intercept, validation_mae, method, metrics)
+                        VALUES
+                          (:product_id, :model_version, :dataset_signature, :trained_date,
+                           :history_start, :history_end, :history_days, :active_days,
+                           :slope, :intercept, :validation_mae, :method, CAST(:metrics AS jsonb))
+                        ON CONFLICT (product_id) DO UPDATE SET
+                          model_version = EXCLUDED.model_version,
+                          dataset_signature = EXCLUDED.dataset_signature,
+                          trained_at = CURRENT_TIMESTAMP,
+                          trained_date = EXCLUDED.trained_date,
+                          history_start = EXCLUDED.history_start,
+                          history_end = EXCLUDED.history_end,
+                          history_days = EXCLUDED.history_days,
+                          active_days = EXCLUDED.active_days,
+                          slope = EXCLUDED.slope,
+                          intercept = EXCLUDED.intercept,
+                          validation_mae = EXCLUDED.validation_mae,
+                          method = EXCLUDED.method,
+                          metrics = EXCLUDED.metrics
+                        """
+                    ),
+                    {**update, "metrics": __import__("json").dumps(update["metrics"])},
+                )
+
+    return {
+        "success": True,
+        "horizon_days": request.horizon_days,
+        "product_id": request.product_id,
+        "forecasts": forecast_rows,
+        "upcoming_events": upcoming_events,
+        "metadata": {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "as_of_date": as_of.isoformat(),
+            "dataset_signature": global_signature,
+            "update_mode": update_mode,
+            "changed_products": len(changed_products),
+            "eligible_products": len(eligible_products),
+            "recalculated_products": len(model_updates),
+            "reused_models": sum(1 for row in forecast_rows if row["model_reused"]),
+            "full_retrain_threshold": retrain_threshold,
+            "full_retrain_requested": request.full_retrain,
+            "minimum_history_days": 14,
+            "minimum_active_days": 3,
+            "sufficient_products": len(forecast_rows),
+            "insufficient_products": insufficient_products,
+            "upcoming_events": upcoming_events,
+            "data_quality": {
+                "invalid_sales_rows_ignored": int(invalid_rows.iloc[0]["invalid_rows"]),
+                "duplicate_candidate_groups_preserved": int(
+                    duplicate_candidates.iloc[0]["duplicate_groups"]
+                ),
+                "outlier_policy": "Extreme daily values are winsorized only for model fitting; source sales are unchanged.",
+            },
+            "event_calendar_warning": event_calendar_warning,
+        },
     }
 
 

@@ -117,6 +117,53 @@ const loginUser = async (req, res) => {
   }
 };
 
+const changePassword = async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ success: false, message: "Current and new passwords are required" });
+  }
+
+  if (newPassword.length < 8 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(newPassword)) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must be at least 8 characters and contain uppercase, lowercase, and number characters"
+    });
+  }
+
+  try {
+    const userResult = await pool.query(
+      "SELECT password_hash FROM users WHERE id = $1",
+      [req.user.id]
+    );
+
+    if (userResult.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    const passwordMatches = await bcrypt.compare(currentPassword, userResult.rows[0].password_hash);
+    if (!passwordMatches) {
+      return res.status(400).json({ success: false, message: "Current password is incorrect" });
+    }
+
+    const samePassword = await bcrypt.compare(newPassword, userResult.rows[0].password_hash);
+    if (samePassword) {
+      return res.status(400).json({ success: false, message: "New password must be different from your current password" });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await pool.query(
+      "UPDATE users SET password_hash = $1 WHERE id = $2",
+      [passwordHash, req.user.id]
+    );
+
+    return res.status(200).json({ success: true, message: "Password changed successfully" });
+  } catch (error) {
+    logger.error('[AUTH] Password change error:', error);
+    return res.status(500).json({ success: false, message: "Could not change password" });
+  }
+};
+
 
 /* ================= ADMIN CREATE USER ================= */
 const createUserByAdmin = async (req, res) => {
@@ -187,6 +234,7 @@ const logoutUser = async (req, res) => {
 module.exports = {
   registerUser,
   loginUser,
+  changePassword,
   createUserByAdmin,
   getCurrentUser,
   logoutUser

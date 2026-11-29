@@ -7,9 +7,11 @@ import { getLowStockProducts } from '../api/productService'
 import { StatsCard } from '../components/Cards'
 import { Table } from '../components/Table'
 import { SalesChart } from '../components/Charts'
+import { useToast } from '../components/Toast'
 
 function StaffDashboard() {
   const navigate = useNavigate()
+  const toast = useToast()
   const [products, setProducts] = useState([])
   const [salesTrendData, setSalesTrendData] = useState([])
   const [stats, setStats] = useState({
@@ -26,13 +28,14 @@ function StaffDashboard() {
 
   const fetchData = async () => {
     try {
-      const [productsRes, salesRes, lowStockRes, todaySalesRes] = await Promise.all([
+      const [productsRes, salesRes, lowStockRes, todaySalesRes, purchaseRequestsRes] = await Promise.all([
         api.get('/products').catch(() => ({ data: {} })),
         api.get('/sales', { params: { limit: 100 } }).catch(() => ({ data: {} })),
         getLowStockProducts().catch(() => ({ low_stock_products: [] })),
         api.get('/dashboard/sales-summary', {
           params: { period: 'today' }
-        }).catch(() => ({ data: {} }))
+        }).catch(() => ({ data: {} })),
+        api.get('/purchase-requests', { params: { status: 'pending' } })
       ])
 
       const productsList = productsRes.data?.products || []
@@ -57,7 +60,7 @@ function StaffDashboard() {
         totalProducts: productsList.length,
         lowStock: lowStockProducts.length,
         todaySales: Number(todaySummary.total_orders || 0),
-        pendingOrders: 8
+        pendingOrders: (purchaseRequestsRes.data?.requests || []).length
       })
 
       // Last 7 days revenue trend for interactive staff sales analytics.
@@ -81,6 +84,9 @@ function StaffDashboard() {
           sales: Number(salesByDay[key] || 0)
         }))
       )
+    } catch (error) {
+      console.error('Staff dashboard fetch error:', error)
+      toast.error(error.response?.data?.message || 'Failed to load pending purchase requests')
     } finally {
       setLoading(false)
     }
@@ -114,7 +120,12 @@ function StaffDashboard() {
         <div className="lg:col-span-2 card p-6">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold text-gray-900">Products</h3>
-            <button className="btn btn-primary text-sm py-2 px-4">+ Add Product</button>
+            <button
+              onClick={() => navigate('/products', { state: { openCreateProduct: true } })}
+              className="btn btn-primary text-sm py-2 px-4"
+            >
+              + Add Product
+            </button>
           </div>
           {products.length > 0 ? (
             <Table
@@ -140,10 +151,6 @@ function StaffDashboard() {
                 }
               ]}
               data={products}
-              actions={[
-                { label: 'Edit', handler: (row) => console.log('Edit', row) },
-                { label: 'Delete', handler: (row) => console.log('Delete', row), className: 'text-red-600' }
-              ]}
             />
           ) : (
             <p className="text-center text-gray-500 py-8">No products available</p>
@@ -155,15 +162,21 @@ function StaffDashboard() {
             <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
             <div className="space-y-3">
               <button onClick={() => navigate('/billing')} className="w-full btn btn-primary">Record Sale</button>
+              <button onClick={() => navigate('/purchase-requests')} className="w-full btn btn-secondary">
+                Review Purchase Requests ({stats.pendingOrders})
+              </button>
               <button onClick={() => navigate('/inventory')} className="w-full btn btn-secondary">Check Inventory</button>
-              <button onClick={() => navigate('/reports')} className="w-full btn btn-secondary">View Reports</button>
+              <button onClick={() => navigate('/sales')} className="w-full btn btn-secondary">View Sales History</button>
             </div>
           </div>
 
           <div className="card p-6 bg-gradient-to-br from-amber-50 to-orange-50">
             <h3 className="text-lg font-semibold text-amber-900 mb-2">Low Stock Alert</h3>
             <p className="text-sm text-amber-800">{stats.lowStock} products need reordering</p>
-            <button className="mt-4 w-full btn bg-amber-600 text-white hover:bg-amber-700">
+            <button
+              onClick={() => navigate('/inventory')}
+              className="mt-4 w-full btn bg-amber-600 text-white hover:bg-amber-700"
+            >
               Manage Now
             </button>
           </div>
