@@ -456,7 +456,7 @@ test('chooses the most relevant in-stock match instead of the cheapest search re
   }
 });
 
-test('serves natural-language catalog searches with a budget when the provider is rate-limited', async () => {
+test('serves natural-language catalog searches with a budget after provider 429 and 401 responses', async () => {
   const originalQuery = pool.query;
   const originalFetch = global.fetch;
   const originalEnv = {
@@ -467,6 +467,7 @@ test('serves natural-language catalog searches with a budget when the provider i
   };
   let observedValues;
   let providerCalls = 0;
+  let providerStatus = 429;
   pool.query = async (_query, values) => {
     observedValues = values;
     return {
@@ -489,20 +490,24 @@ test('serves natural-language catalog searches with a budget when the provider i
   process.env.JWT_SECRET = 'test-shopping-context-secret';
   global.fetch = async () => {
     providerCalls += 1;
-    return { ok: false, status: 429 };
+    return { ok: false, status: providerStatus };
   };
 
   try {
-    const result = await runCustomerShoppingAssistant({
-      question: 'I need a phone charger under ₹500.',
-      cart: [],
-      contextTokens: [],
-      userId: 44
-    });
-    assert.equal(providerCalls, 1);
+    for (const status of [429, 401]) {
+      providerStatus = status;
+      const result = await runCustomerShoppingAssistant({
+        question: 'I need a phone charger under ₹500.',
+        cart: [],
+        contextTokens: [],
+        userId: 44
+      });
+      assert.equal(result.data[0].result.products[0].id, 82);
+      assert.equal(result.data[0].result.sort_by, 'cheapest');
+      if (status === 401) assert.match(result.answer, /rejected authentication/);
+    }
+    assert.equal(providerCalls, 2);
     assert.deepEqual(observedValues, ['%phone%', '%charger%', 500, 8]);
-    assert.equal(result.data[0].result.products[0].id, 82);
-    assert.equal(result.data[0].result.sort_by, 'cheapest');
   } finally {
     pool.query = originalQuery;
     global.fetch = originalFetch;
@@ -525,6 +530,7 @@ test('handles kitchen recommendation and unspecified-brand customer suggestions'
   let observedValues;
   let providerCalls = 0;
   let databaseCalls = 0;
+  let providerStatus = 429;
   pool.query = async (_query, values) => {
     databaseCalls += 1;
     observedValues = values;
@@ -548,20 +554,24 @@ test('handles kitchen recommendation and unspecified-brand customer suggestions'
   process.env.JWT_SECRET = 'test-shopping-context-secret';
   global.fetch = async () => {
     providerCalls += 1;
-    return { ok: false, status: 429 };
+    return { ok: false, status: providerStatus };
   };
 
   try {
-    const kitchen = await runCustomerShoppingAssistant({
-      question: 'Recommend affordable products for my kitchen.',
-      cart: [],
-      contextTokens: [],
-      userId: 44
-    });
-    assert.equal(providerCalls, 1);
-    assert.equal(databaseCalls, 1);
+    for (const status of [429, 401]) {
+      providerStatus = status;
+      const kitchen = await runCustomerShoppingAssistant({
+        question: 'Recommend affordable products for my kitchen.',
+        cart: [],
+        contextTokens: [],
+        userId: 44
+      });
+      assert.equal(kitchen.data[0].result.products[0].id, 87);
+      if (status === 401) assert.match(kitchen.answer, /rejected authentication/);
+    }
+    assert.equal(providerCalls, 2);
+    assert.equal(databaseCalls, 2);
     assert.deepEqual(observedValues, ['%kitchen%', 8]);
-    assert.equal(kitchen.data[0].result.products[0].id, 87);
 
     const brand = await runCustomerShoppingAssistant({
       question: 'Show me products from a brand I like.',
@@ -571,8 +581,8 @@ test('handles kitchen recommendation and unspecified-brand customer suggestions'
     });
     assert.match(brand.answer, /Which brand/);
     assert.equal(brand.data.length, 0);
-    assert.equal(providerCalls, 1);
-    assert.equal(databaseCalls, 1);
+    assert.equal(providerCalls, 2);
+    assert.equal(databaseCalls, 2);
   } finally {
     pool.query = originalQuery;
     global.fetch = originalFetch;

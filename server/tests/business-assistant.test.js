@@ -382,7 +382,7 @@ test('answers supported admin and staff questions with verified tools when the p
   }
 });
 
-test('handles every displayed business-assistant suggestion for staff and admin during provider throttling', async () => {
+test('handles every displayed business-assistant suggestion for staff and admin after provider 429 and 401 responses', async () => {
   const originalQuery = pool.query;
   const originalFetch = global.fetch;
   const originalEnv = {
@@ -391,6 +391,7 @@ test('handles every displayed business-assistant suggestion for staff and admin 
     AI_MODEL: process.env.AI_MODEL
   };
   const queryNames = [];
+  let providerStatus = 429;
   pool.query = async (sql, values) => {
     if (sql.includes('sales_signature')) {
       return {
@@ -454,7 +455,7 @@ test('handles every displayed business-assistant suggestion for staff and admin 
   process.env.AI_PROVIDER = 'openrouter';
   process.env.AI_API_KEY = 'test-key';
   process.env.AI_MODEL = 'google/gemma-4-31b-it:free';
-  global.fetch = async () => ({ ok: false, status: 429 });
+  global.fetch = async () => ({ ok: false, status: providerStatus });
 
   const staffQuestions = [
     ['How much did we sell today?', 'get_sales_summary'],
@@ -470,15 +471,20 @@ test('handles every displayed business-assistant suggestion for staff and admin 
   ];
 
   try {
-    for (const [question, expectedTool] of staffQuestions) {
-      const response = await runBusinessAssistant({ question, role: 'staff' });
-      assert.equal(response.data[0]?.name, expectedTool, `staff suggestion failed: ${question}`);
-      assert.match(response.answer, /verified store data/);
-    }
-    for (const [question, expectedTool] of adminQuestions) {
-      const response = await runBusinessAssistant({ question, role: 'admin' });
-      assert.equal(response.data[0]?.name, expectedTool, `admin suggestion failed: ${question}`);
-      assert.match(response.answer, /verified store data/);
+    for (const status of [429, 401]) {
+      providerStatus = status;
+      for (const [question, expectedTool] of staffQuestions) {
+        const response = await runBusinessAssistant({ question, role: 'staff' });
+        assert.equal(response.data[0]?.name, expectedTool, `staff suggestion failed after HTTP ${status}: ${question}`);
+        assert.match(response.answer, /verified store data/);
+        if (status === 401) assert.match(response.answer, /rejected authentication/);
+      }
+      for (const [question, expectedTool] of adminQuestions) {
+        const response = await runBusinessAssistant({ question, role: 'admin' });
+        assert.equal(response.data[0]?.name, expectedTool, `admin suggestion failed after HTTP ${status}: ${question}`);
+        assert.match(response.answer, /verified store data/);
+        if (status === 401) assert.match(response.answer, /rejected authentication/);
+      }
     }
     assert.ok(queryNames.includes('get_estimated_profit'));
   } finally {

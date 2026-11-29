@@ -14,9 +14,10 @@ const DEFAULT_MODELS = {
 };
 
 class AssistantProviderError extends Error {
-  constructor(message, status = 502) {
+  constructor(message, status = 502, providerStatus = null) {
     super(message);
     this.status = status;
+    this.providerStatus = providerStatus;
   }
 }
 
@@ -130,17 +131,39 @@ const parseRateLimitIntent = (question) => {
   return null;
 };
 
-const runRateLimitFallback = async (question, role) => {
+const providerUnavailableMessage = (error) => {
+  if (error.providerStatus === 401) {
+    return 'The AI provider rejected authentication. I will use built-in, verified store-data lookups where supported.';
+  }
+  if (error.status === 429) {
+    return 'The AI provider is rate-limited. I will use built-in, verified store-data lookups where supported.';
+  }
+  return 'The AI provider is unavailable or misconfigured. I will use built-in, verified store-data lookups where supported.';
+};
+
+const canUseProviderFallback = (error) => (
+  error instanceof AssistantProviderError
+  && (error.status === 429 || error.status === 503 || error.providerStatus === 401 || error.providerStatus === 503)
+);
+
+const runProviderFallback = async (question, role, error, executedTools = []) => {
+  const notice = providerUnavailableMessage(error);
+  if (executedTools.length) {
+    return {
+      answer: `${notice} Review the verified results below.`,
+      data: executedTools
+    };
+  }
   const intent = parseRateLimitIntent(question);
   if (!intent) {
     return {
-      answer: 'The AI provider is rate-limited. I can still answer common store questions about sales, top products, stock, inventory, reorder suggestions, and admin-only profit. Please rephrase your question around one of those topics.',
+      answer: `${notice} I can answer common questions about sales, top products, stock, inventory, reorder suggestions, and admin-only profit. Please ask about one of those topics.`,
       data: []
     };
   }
   const result = await executeAllowedTool(intent.name, intent.args, role);
   return {
-    answer: 'The AI provider is rate-limited, but I retrieved verified store data using the authorized backend tools. Review the results below.',
+    answer: `${notice} I retrieved verified store data using the authorized backend tools. Review the results below.`,
     data: [{ name: intent.name, result }]
   };
 };
@@ -208,7 +231,8 @@ const requestJson = async (url, headers, body) => {
           : `The AI provider returned an error (HTTP ${response.status}). Check the server provider configuration and try again.`;
       throw new AssistantProviderError(
         message,
-        response.status === 429 ? 429 : 502
+        response.status === 429 ? 429 : 502,
+        response.status
       );
     }
     return await response.json();
@@ -303,7 +327,17 @@ const runBusinessAssistant = async ({ question, history = [], role }) => {
     return { answer: smallTalkAnswer(question), data: [] };
   }
 
-  const config = getProviderConfig();
+  let config;
+  try {
+    config = getProviderConfig();
+  } catch (error) {
+    if (!canUseProviderFallback(error)) throw error;
+    logger.warn('Business assistant using verified fallback because provider configuration is unavailable', {
+      role,
+      message: error.message
+    });
+    return runProviderFallback(question, role, error);
+  }
   const definitions = definitionsForRole(role);
   const executedTools = [];
   let toolCallCount = 0;
@@ -324,15 +358,13 @@ const runBusinessAssistant = async ({ question, history = [], role }) => {
         ? await geminiCompletion(config, geminiContents, definitions)
         : await openAiCompatibleCompletion(config, groqMessages, definitions);
     } catch (error) {
-      if (error.status !== 429) throw error;
-      logger.warn('Business assistant using verified fallback after provider rate limit', { role });
-      if (executedTools.length) {
-        return {
-          answer: 'The AI provider reached its rate limit after retrieving data. Review the verified results below.',
-          data: executedTools
-        };
-      }
-      return runRateLimitFallback(question, role);
+      if (!canUseProviderFallback(error)) throw error;
+      logger.warn('Business assistant using verified fallback because provider request failed', {
+        role,
+        status: error.providerStatus || error.status,
+        message: error.message
+      });
+      return runProviderFallback(question, role, error, executedTools);
     }
 
     if (!completion.calls.length) {

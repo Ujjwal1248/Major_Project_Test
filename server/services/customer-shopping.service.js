@@ -1,5 +1,6 @@
 const logger = require('../utils/logger');
 const {
+  AssistantProviderError,
   getProviderConfig,
   openAiCompatibleCompletion,
   geminiCompletion,
@@ -140,7 +141,7 @@ const isUnspecifiedBrandRequest = (question) => (
   /\b(?:a\s+)?brand\s+i\s+like\b|\bmy\s+favorite\s+brand\b|\bbrand\s+that\s+i\s+like\b/i.test(question)
 );
 
-const handleRateLimitedProductSearch = async ({ question, userId }) => {
+const handleProductSearchFallback = async ({ question, userId }) => {
   const request = parseProductSearchRequest(question);
   if (!request) return null;
   const result = await searchProducts({
@@ -155,6 +156,26 @@ const handleRateLimitedProductSearch = async ({ question, userId }) => {
     data: [{ name: 'search_products', result }]
   };
 };
+
+const providerUnavailableNotice = (error) => {
+  if (error.providerStatus === 401) {
+    return 'The AI provider rejected authentication; built-in catalog and cart handling is being used where possible.';
+  }
+  if (error.status === 429) {
+    return 'The AI provider is rate-limited; built-in catalog and cart handling is being used where possible.';
+  }
+  return 'The AI provider is unavailable or misconfigured; built-in catalog and cart handling is being used where possible.';
+};
+
+const canUseProviderFallback = (error) => (
+  error instanceof AssistantProviderError
+  && (error.status === 429 || error.status === 503 || error.providerStatus === 401 || error.providerStatus === 503)
+);
+
+const withProviderNotice = (result, error) => ({
+  ...result,
+  answer: `${providerUnavailableNotice(error)} ${result.answer}`
+});
 
 const isCartReadRequest = (question) => (
   /\b(?:what(?:'s| is| are)|show|list|view|check|review)\b.{0,60}\b(?:my\s+)?cart\b/i.test(question)
@@ -370,6 +391,71 @@ const handleExplicitAddRequest = async ({ question, userId, cart }) => {
   }
 };
 
+const runShoppingProviderFallback = async ({
+  question,
+  history,
+  cart,
+  contextTokens,
+  userId
+}, error, {
+  executedTools = [],
+  toolErrors = [],
+  cartMutationSucceeded = false,
+  updatedCart = null
+} = {}) => {
+  const withNotice = (result) => withProviderNotice(result, error);
+  const contextualFallback = await handleContextualAddRequest({
+    question,
+    history,
+    contextTokens,
+    cart,
+    userId
+  });
+  if (contextualFallback) return withNotice(contextualFallback);
+
+  const explicitFallback = await handleExplicitAddRequest({ question, userId, cart });
+  if (explicitFallback) return withNotice(explicitFallback);
+
+  if (cartMutationSucceeded) {
+    return withNotice({
+      answer: answerForTools(executedTools, toolErrors),
+      data: executedTools,
+      errors: toolErrors,
+      ...(updatedCart ? { cart: updatedCart } : {})
+    });
+  }
+
+  const searchFallback = await handleProductSearchFallback({ question, userId });
+  if (searchFallback) return withNotice(searchFallback);
+
+  if (isUnspecifiedBrandRequest(question)) {
+    return withNotice({
+      answer: 'Which brand would you like me to search for? Tell me the brand name and I will check the live catalog.',
+      data: []
+    });
+  }
+
+  const cartFallback = await handleCartReadRequest({ question, userId, cart });
+  if (cartFallback) return withNotice(cartFallback);
+
+  const mutationFallback = await handleCartMutationRequest({ question, userId, cart });
+  if (mutationFallback) return withNotice(mutationFallback);
+
+  if (executedTools.length) {
+    return withNotice({
+      answer: answerForTools(executedTools, toolErrors),
+      data: executedTools,
+      errors: toolErrors,
+      ...(updatedCart ? { cart: updatedCart } : {})
+    });
+  }
+
+  return withNotice({
+    answer: 'Try a built-in product search by asking to find, show, list, or recommend a product, optionally with a brand or budget. Clear cart questions and cart actions are also supported.',
+    data: []
+  });
+};
+
 const runCustomerShoppingAssistant = async ({
   question,
   history = [],
@@ -409,7 +495,23 @@ const runCustomerShoppingAssistant = async ({
   const cartRead = await handleCartReadRequest({ question, userId, cart });
   if (cartRead) return cartRead;
 
-  const config = getProviderConfig();
+  let config;
+  try {
+    config = getProviderConfig();
+  } catch (error) {
+    if (!canUseProviderFallback(error)) throw error;
+    logger.warn('Customer shopping assistant using built-in fallback because provider configuration is unavailable', {
+      userId,
+      message: error.message
+    });
+    return runShoppingProviderFallback({
+      question,
+      history,
+      cart,
+      contextTokens,
+      userId
+    }, error);
+  }
   const definitions = toolDefinitionsForCustomer();
   const eligibleProductIds = verifiedContextIds(contextTokens, userId);
   const priorProducts = await getProductsForContext([...eligibleProductIds]);
@@ -441,49 +543,24 @@ const runCustomerShoppingAssistant = async ({
         ? await geminiCompletion(config, geminiContents, definitions, shoppingSystemPrompt)
         : await openAiCompatibleCompletion(config, groqMessages, definitions);
     } catch (error) {
-      if (error.status !== 429) throw error;
-      const contextualFallback = await handleContextualAddRequest({
+      if (!canUseProviderFallback(error)) throw error;
+      logger.warn('Customer shopping assistant using built-in fallback because provider request failed', {
+        userId,
+        status: error.providerStatus || error.status,
+        message: error.message
+      });
+      return runShoppingProviderFallback({
         question,
         history,
-        contextTokens,
         cart,
+        contextTokens,
         userId
+      }, error, {
+        executedTools,
+        toolErrors,
+        cartMutationSucceeded,
+        updatedCart
       });
-      if (contextualFallback) return contextualFallback;
-      const fallback = await handleExplicitAddRequest({ question, userId, cart });
-      if (fallback) return fallback;
-      if (cartMutationSucceeded) {
-        return {
-          answer: answerForTools(executedTools, toolErrors),
-          data: executedTools,
-          errors: toolErrors,
-          ...(updatedCart ? { cart: updatedCart } : {})
-        };
-      }
-      const searchFallback = await handleRateLimitedProductSearch({ question, userId });
-      if (searchFallback) return searchFallback;
-      if (isUnspecifiedBrandRequest(question)) {
-        return {
-          answer: 'Which brand would you like me to search for? Tell me the brand name and I will check the live catalog.',
-          data: []
-        };
-      }
-      const cartFallback = await handleCartReadRequest({ question, userId, cart });
-      if (cartFallback) return cartFallback;
-      const mutationFallback = await handleCartMutationRequest({ question, userId, cart });
-      if (mutationFallback) return mutationFallback;
-      if (executedTools.length) {
-        return {
-          answer: answerForTools(executedTools, toolErrors),
-          data: executedTools,
-          errors: toolErrors,
-          ...(updatedCart ? { cart: updatedCart } : {})
-        };
-      }
-      return {
-        answer: 'The shopping AI provider is rate-limited. I can still search the live catalog when you ask to find, show, list, or recommend a product, and I can handle clear add requests. For cart-relative requests, ask about your cart or name the product directly.',
-        data: []
-      };
     }
 
     if (!completion.calls.length) {
