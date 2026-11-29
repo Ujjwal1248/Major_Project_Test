@@ -40,6 +40,9 @@ test('POS sales consume the earliest unexpired batches and commit inventory move
   let stock = 3;
   const calls = installClient(t, async (sql, values) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+    if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+      return { rows: [{ stock_quantity: stock, expiry_date: null }] };
+    }
     if (sql.includes('SELECT * FROM products')) {
       return { rows: [{ id: 7, stock_quantity: stock, selling_price: 5, reorder_level: 0 }] };
     }
@@ -81,18 +84,53 @@ test('POS sales consume the earliest unexpired batches and commit inventory move
   assert.ok(!calls.some(({ sql }) => sql === 'ROLLBACK'));
 });
 
-test('POS rolls back a sale when unexpired batch stock cannot fulfill it', async (t) => {
-  let stock = 2;
+test('POS sales use existing untracked product stock without creating batch records', async (t) => {
+  let stock = 3;
   const calls = installClient(t, async (sql, values) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
     if (sql.includes('SELECT * FROM products')) {
       return { rows: [{ id: 7, stock_quantity: stock, selling_price: 5, reorder_level: 0 }] };
     }
-    if (sql.includes('INSERT INTO sales')) return { rows: [{ id: 90, product_id: 7, quantity: 2 }] };
+    if (sql.includes('INSERT INTO sales')) return { rows: [{ id: 91, product_id: 7, quantity: 1 }] };
+    if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+      return { rows: [{ stock_quantity: stock, expiry_date: null }] };
+    }
     if (sql.includes('FROM inventory_batches')) return { rows: [] };
     if (sql.includes('UPDATE products SET stock_quantity = stock_quantity -')) {
       stock -= values[0];
       return { rows: [] };
+    }
+    if (sql.includes('SELECT stock_quantity, reorder_level, name')) {
+      return { rows: [{ stock_quantity: stock, reorder_level: 0, name: 'Milk' }] };
+    }
+    if (sql.includes('SELECT AVG(quantity)')) return { rows: [{ avg_quantity: '1' }] };
+    assert.fail(`Unexpected SQL in untracked POS test: ${sql}`);
+  });
+
+  const res = response();
+  await createSale({ body: { product_id: 7, quantity: 1 }, user: { id: 4 } }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(stock, 2);
+  assert.ok(calls.some(({ sql }) => sql === 'COMMIT'));
+  assert.ok(!calls.some(({ sql }) => sql.includes('INSERT INTO inventory_batches')));
+  assert.ok(!calls.some(({ sql }) => sql.includes('UPDATE inventory_batches')));
+  assert.ok(!calls.some(({ sql }) => sql.includes('INSERT INTO inventory_batch_movements')));
+});
+
+test('POS rolls back a sale when unexpired batch stock cannot fulfill it', async (t) => {
+  let stock = 2;
+  const calls = installClient(t, async (sql, values) => {
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+    if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+      return { rows: [{ stock_quantity: stock, expiry_date: null }] };
+    }
+    if (sql.includes('SELECT * FROM products')) {
+      return { rows: [{ id: 7, stock_quantity: stock, selling_price: 5, reorder_level: 0 }] };
+    }
+    if (sql.includes('INSERT INTO sales')) return { rows: [{ id: 90, product_id: 7, quantity: 2 }] };
+    if (sql.includes('FROM inventory_batches')) {
+      return { rows: [{ id: 11, expiry_date: '2020-01-01', received_at: '2019-01-01', quantity_remaining: 2 }] };
     }
     assert.fail(`Unexpected SQL in POS rollback test: ${sql}`);
   });

@@ -330,6 +330,12 @@ within the purchase-request controller instead.
   transactionally. Sales consume earliest-expiring unexpired stock first;
   null-expiry batches sort after dated batches. Reservation cancellation
   restores the allocated batches.
+- If existing production stock has no corresponding batch records, allocation
+  uses the positive difference between `products.stock_quantity` and remaining
+  tracked batches as untracked legacy stock. It does not create or edit batch
+  rows; the normal sale/adjustment updates the product total, and the server
+  logs each such allocation. Stock with an expired product expiry date remains
+  ineligible.
 - Overstock projections use saved daily forecasts when present and weighted
   recent sales as the fallback/forecast-horizon extension. Confirmed incoming
   supplier orders are included at their expected arrival horizon. Predicted

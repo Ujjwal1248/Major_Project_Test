@@ -47,6 +47,9 @@ test('allocates only unexpired batches and writes the batch movement in the call
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+        return { rows: [{ stock_quantity: 6, expiry_date: null }] };
+      }
       if (sql.includes('FROM inventory_batches') && sql.includes('FOR UPDATE')) {
         return {
           rows: [
@@ -69,6 +72,47 @@ test('allocates only unexpired batches and writes the batch movement in the call
   ]);
   assert.equal(calls.filter(({ sql }) => sql.includes('UPDATE inventory_batches')).length, 2);
   assert.equal(calls.filter(({ sql }) => sql.includes('INSERT INTO inventory_batch_movements')).length, 2);
+});
+
+test('allows existing untracked product stock without writing batch records', async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+        return { rows: [{ stock_quantity: 5, expiry_date: null }] };
+      }
+      if (sql.includes('FROM inventory_batches')) return { rows: [] };
+      assert.fail(`Unexpected SQL in untracked stock test: ${sql}`);
+    }
+  };
+
+  const allocations = await allocateFefo(client, 12, 2, {
+    referenceType: 'sale_record',
+    referenceId: 55
+  });
+
+  assert.deepEqual(allocations, []);
+  assert.ok(!calls.some(({ sql }) => sql.includes('INSERT INTO inventory_batches')));
+  assert.ok(!calls.some(({ sql }) => sql.includes('UPDATE inventory_batches')));
+  assert.ok(!calls.some(({ sql }) => sql.includes('INSERT INTO inventory_batch_movements')));
+});
+
+test('does not treat expired untracked product stock as sellable', async () => {
+  const client = {
+    async query(sql) {
+      if (sql.includes('SELECT stock_quantity, expiry_date FROM products')) {
+        return { rows: [{ stock_quantity: 5, expiry_date: '2020-01-01' }] };
+      }
+      if (sql.includes('FROM inventory_batches')) return { rows: [] };
+      assert.fail(`Unexpected SQL in expired untracked stock test: ${sql}`);
+    }
+  };
+
+  await assert.rejects(
+    allocateFefo(client, 12, 1, { referenceType: 'sale_record', referenceId: 55 }),
+    /Insufficient unexpired batch stock/
+  );
 });
 
 test('computes forecast remaining stock, actual and predicted wastage using batch purchase cost', () => {

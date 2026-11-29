@@ -1,4 +1,5 @@
 const MAX_STOCK_QUANTITY = 2147483647;
+const logger = require('./logger');
 
 class BatchStockError extends Error {
   constructor(message, statusCode = 409) {
@@ -141,16 +142,83 @@ const allocateFefo = async (client, productId, quantity, {
   allowExpired = false,
   reason = null
 }) => {
+  if (!Number.isSafeInteger(Number(productId)) || Number(productId) <= 0
+      || !Number.isSafeInteger(Number(quantity)) || Number(quantity) <= 0) {
+    throw new BatchStockError('A positive integer quantity is required for batch allocation.', 400);
+  }
+  const productResult = await client.query(
+    'SELECT stock_quantity, expiry_date FROM products WHERE id = $1 FOR UPDATE',
+    [productId]
+  );
+  const product = productResult.rows[0];
+  if (!product) {
+    throw new BatchStockError('Product stock could not be verified.', 404);
+  }
+  const productStock = Number(product.stock_quantity);
+  if (!Number.isSafeInteger(productStock) || productStock < 0) {
+    throw new BatchStockError('Product stock is invalid and cannot be allocated.');
+  }
+  if (productStock < quantity) {
+    throw new BatchStockError(
+      `Insufficient stock: requested ${quantity}, available ${productStock}.`
+    );
+  }
+
   const batchesResult = await client.query(
     `SELECT id, expiry_date, received_at, quantity_remaining, quantity_received, unit_cost
      FROM inventory_batches
      WHERE product_id = $1 AND quantity_remaining > 0
-       AND ($2::boolean OR expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
      ORDER BY expiry_date ASC NULLS LAST, received_at ASC, id ASC
      FOR UPDATE`,
-    [productId, allowExpired]
+    [productId]
   );
-  const allocations = selectFefoBatches(batchesResult.rows, quantity, new Date(), allowExpired);
+  const batches = batchesResult.rows;
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const trackedStock = batches.reduce((total, batch) => total + Number(batch.quantity_remaining), 0);
+  const untrackedStock = Math.max(0, productStock - trackedStock);
+  const productExpiry = product.expiry_date
+    ? String(product.expiry_date).slice(0, 10)
+    : null;
+  const eligibleUntrackedStock = allowExpired || !productExpiry || productExpiry >= today
+    ? untrackedStock
+    : 0;
+  const eligibleTrackedStock = batches.reduce((total, batch) => {
+    const expiry = batch.expiry_date ? String(batch.expiry_date).slice(0, 10) : null;
+    return total + (
+      Number(batch.quantity_remaining) > 0
+      && (allowExpired || !expiry || expiry >= today)
+        ? Number(batch.quantity_remaining)
+        : 0
+    );
+  }, 0);
+  const allocations = eligibleTrackedStock > 0
+    ? selectFefoBatches(
+      batches,
+      Math.min(quantity, eligibleTrackedStock),
+      now,
+      allowExpired
+    )
+    : [];
+  const allocatedTrackedStock = allocations.reduce(
+    (total, allocation) => total + allocation.quantity,
+    0
+  );
+  const untrackedAllocation = quantity - allocatedTrackedStock;
+  if (untrackedAllocation > eligibleUntrackedStock) {
+    const stockType = allowExpired ? 'batch' : 'unexpired batch';
+    throw new BatchStockError(
+      `Insufficient ${stockType} stock: requested ${quantity}, available ${eligibleTrackedStock + eligibleUntrackedStock} (tracked: ${eligibleTrackedStock}, untracked: ${eligibleUntrackedStock}).`
+    );
+  }
+
+  if (untrackedAllocation > 0) {
+    logger.warn('Allocating existing product stock that has no batch record', {
+      productId: Number(productId),
+      quantity: untrackedAllocation
+    });
+  }
+
   for (const allocation of allocations) {
     await client.query(
       `UPDATE inventory_batches
