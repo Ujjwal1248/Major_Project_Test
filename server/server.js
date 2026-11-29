@@ -12,6 +12,7 @@ const logger = require("./utils/logger");
 const requestLogger = require("./middleware/requestLogger.middleware");
 
 const authRoutes = require("./routes/auth.routes");
+const healthRoutes = require("./routes/health.routes");
 const productRoutes = require("./routes/product.routes");
 const salesRoutes = require("./routes/sales.routes");
 const dashboardRoutes = require("./routes/dashboard.routes");
@@ -159,6 +160,8 @@ app.get("/health/db", async (req, res) => {
     res.status(500).json({ error: "Database connection failed" });
   }
 });
+
+app.use("/health", healthRoutes);
 
 // ── Global error handler ─────────────────────────────────────────────────────
 app.use((err, req, res, next) => {

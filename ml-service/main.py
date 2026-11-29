@@ -46,6 +46,10 @@ def require_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API
 def root():
     return {"message": "IntelliStock ML Service Running"}
 
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "orvix-ml"}
+
 
 # ── Sales data preview ────────────────────────────────────────────────────────
 @app.get("/sales-data")

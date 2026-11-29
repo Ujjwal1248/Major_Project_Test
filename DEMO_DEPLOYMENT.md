@@ -441,8 +441,18 @@ downloaded by every browser visitor.
 7. If a browser request fails, use browser developer tools' Network tab to
    inspect the request URL and response, and check the API's Render logs.
 
-The API and ML root health checks are not authenticated, so they are suitable
-for basic deployment checks. ML data endpoints require the internal
+The API and ML health checks are not authenticated and do not query the
+database or run forecasts, so they are suitable for lightweight uptime
+monitoring. Use these URLs:
+
+```text
+API: https://<your-api-service>.onrender.com/health
+Frontend: https://<your-static-site>.onrender.com/health.json
+ML: https://<your-ml-service>.onrender.com/health
+```
+
+The frontend health check is a static JSON file served by the static site. ML
+data endpoints require the internal
 `X-API-Key`; do not test them by exposing that key in a browser address or
 client-side code.
 
