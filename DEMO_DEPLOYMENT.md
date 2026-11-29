@@ -451,8 +451,9 @@ Frontend: https://<your-static-site>.onrender.com/health.json
 ML: https://<your-ml-service>.onrender.com/health
 ```
 
-The frontend health check is a static JSON file served by the static site. ML
-data endpoints require the internal
+The frontend health check is a static JSON file served by the static site. All
+three health checks respond to GET and HEAD requests, as used by uptime
+monitors. ML data endpoints require the internal
 `X-API-Key`; do not test them by exposing that key in a browser address or
 client-side code.
 

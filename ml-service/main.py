@@ -47,6 +47,7 @@ def root():
     return {"message": "IntelliStock ML Service Running"}
 
 @app.get("/health")
+@app.head("/health")
 def health():
     return {"status": "ok", "service": "orvix-ml"}
 

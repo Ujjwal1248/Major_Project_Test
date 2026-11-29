@@ -14,4 +14,7 @@ test('GET /health returns a lightweight server status without database access', 
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { status: 'ok', service: 'orvix-server' });
+
+  const headResponse = await fetch(`http://127.0.0.1:${port}/health`, { method: 'HEAD' });
+  assert.equal(headResponse.status, 200);
 });
