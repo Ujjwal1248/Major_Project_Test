@@ -33,6 +33,7 @@ const { runForecastWorker } = require("./controllers/forecast-jobs.controller");
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger');
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 

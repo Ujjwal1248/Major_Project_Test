@@ -458,6 +458,12 @@ client-side code.
 - In browser developer tools, make sure requests are sent to the deployed API,
   not `localhost`.
 
+### API logs report an `X-Forwarded-For` trust-proxy error
+
+- Ensure the latest API code is deployed. The server trusts one Render proxy
+  hop so Express rate limiting can determine the client IP safely; no
+  `trust proxy` environment variable is needed.
+
 ### API starts, but database health fails
 
 - Recheck the database host, port, name, username, and password in Render.
