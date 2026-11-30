@@ -284,6 +284,7 @@ function ShoppingResult({ block, cart, quickAdd, busy }) {
                     <div className='flex h-28 items-center justify-center bg-slate-50 dark:bg-slate-800'>
                       <ProductImage
                         src={product.image_url}
+                        product={product}
                         alt={product.name}
                         className='h-full w-full object-contain'
                         fallbackClassName='flex h-full w-full items-center justify-center'

@@ -446,10 +446,10 @@ function Products() {
     {
       key: 'image_url',
       label: 'Image',
-      render: (value) => {
+      render: (value, row) => {
         return (
           <div className="w-12 h-12 overflow-hidden rounded-lg bg-gray-100">
-            <ProductImage src={value} alt="" className="h-full w-full object-cover" iconClassName="h-6 w-6 text-gray-400" />
+            <ProductImage src={value} product={row} alt="" className="h-full w-full object-cover" iconClassName="h-6 w-6 text-gray-400" />
           </div>
         )
       }

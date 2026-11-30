@@ -104,6 +104,7 @@ const InventoryProductCard = memo(function InventoryProductCard({
       <div className="relative w-full h-48 bg-gradient-to-br from-gray-50 dark:from-slate-700 to-gray-100 dark:to-slate-600 overflow-hidden">
         <ProductImage
           src={product.image_url}
+          product={product}
           alt={product.name}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           fallbackClassName="flex h-full w-full items-center justify-center"

@@ -328,6 +328,7 @@ function ClientDashboard() {
                     <div className="flex h-40 items-center justify-center bg-slate-50 dark:bg-slate-800">
                       <ProductImage
                         src={product.image_url}
+                        product={product}
                         alt={product.name}
                         className="h-full w-full object-contain"
                         fallbackClassName="flex h-full w-full items-center justify-center"
@@ -421,6 +422,7 @@ function ClientDashboard() {
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
                         <ProductImage
                           src={item.image_url}
+                          product={item}
                           alt=""
                           className="h-full w-full object-cover"
                           fallbackClassName="flex h-full w-full items-center justify-center"

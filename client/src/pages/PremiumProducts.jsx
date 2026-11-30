@@ -170,6 +170,7 @@ function PremiumProducts() {
                         <div className="relative overflow-hidden bg-gradient-to-br from-indigo-500/20 to-purple-500/20 h-48">
                           <ProductImage
                             src={product.image_url}
+                            product={product}
                             alt={product.name}
                             className="h-full w-full object-cover"
                             fallbackClassName="flex h-full w-full items-center justify-center"
@@ -285,6 +286,7 @@ function PremiumProducts() {
                           <div className="w-24 h-24 rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center flex-shrink-0">
                             <ProductImage
                               src={product.image_url}
+                              product={product}
                               alt={product.name}
                               className="h-full w-full rounded-lg object-cover"
                               fallbackClassName="flex h-full w-full items-center justify-center"

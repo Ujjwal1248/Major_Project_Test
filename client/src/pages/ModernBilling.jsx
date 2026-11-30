@@ -691,6 +691,7 @@ function ModernBilling() {
                         <div className="w-16 h-16 bg-gradient-to-br from-gray-50 dark:from-slate-800 to-gray-100 dark:to-slate-700 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden border border-gray-200 dark:border-slate-600 group-hover:border-primary-200 dark:group-hover:border-primary-700 transition-colors">
                           <ProductImage
                             src={product.image_url}
+                            product={product}
                             alt={product.name}
                             className="h-full w-full object-cover"
                             fallbackClassName="flex h-full w-full items-center justify-center"
@@ -803,6 +804,7 @@ function ModernBilling() {
                     >
                       <ProductImage
                         src={item.image_url}
+                        product={item}
                         alt={item.name}
                         className="w-12 h-12 rounded-lg object-cover bg-white dark:bg-slate-700 border border-gray-200 dark:border-slate-600"
                         fallbackClassName="flex h-12 w-12 items-center justify-center rounded-lg border border-gray-200 bg-white dark:border-slate-600 dark:bg-slate-700"

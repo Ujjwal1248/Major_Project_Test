@@ -505,6 +505,7 @@ function Billing() {
                         <div className="flex items-center">
                           <ProductImage
                             src={product.image_url}
+                            product={product}
                             alt={product.name}
                             className="mr-3 h-10 w-10 rounded-lg object-cover"
                             fallbackClassName="mr-3 flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100"
