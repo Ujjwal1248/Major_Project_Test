@@ -11,6 +11,7 @@ import {
 import { useToast } from '../components/Toast'
 import { getProducts, deleteProduct } from '../api/productService'
 import ProductImage from '../components/ProductImage'
+import { formatCurrency } from '../utils/currency'
 
 function PremiumProducts() {
   const toast = useToast()
@@ -208,7 +209,7 @@ function PremiumProducts() {
                             <div className="flex justify-between items-center">
                               <span className="text-sm text-slate-400">Price</span>
                               <span className="text-lg font-bold text-indigo-300">
-                                ${Number(product.selling_price).toFixed(2)}
+                                {formatCurrency(product.selling_price)}
                               </span>
                             </div>
                             <div className="flex justify-between items-center">
@@ -309,7 +310,7 @@ function PremiumProducts() {
                           <div className="text-right hidden sm:block">
                             <p className="text-sm text-slate-400 mb-1">Price</p>
                             <p className="text-2xl font-bold text-indigo-300 mb-3">
-                              ${Number(product.selling_price).toFixed(2)}
+                              {formatCurrency(product.selling_price)}
                             </p>
                             <p className="text-sm text-slate-400">
                               {product.stock_quantity} in stock

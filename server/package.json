@@ -9,7 +9,8 @@
     "test": "node --test",
     "seed:demo": "node scripts/seed-demo-data.js",
     "seed:live-test": "node scripts/seed-demo-data.js --mode live-test",
-    "seed:uci-retail": "node scripts/import-uci-online-retail.js"
+    "seed:uci-retail": "node scripts/import-uci-online-retail.js",
+    "prices:demo": "node scripts/update-demo-product-prices.js"
   },
   "keywords": [],
   "author": "",

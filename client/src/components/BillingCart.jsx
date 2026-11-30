@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion'
 import { Minus, Plus, Trash2, CreditCard } from 'lucide-react'
+import { formatCurrency } from '../utils/currency'
 
 function BillingCart({ cart, onUpdateQuantity, onRemoveItem, onCheckout }) {
   const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0)
@@ -55,7 +56,7 @@ function BillingCart({ cart, onUpdateQuantity, onRemoveItem, onCheckout }) {
                 {/* Product Details */}
                 <div className="flex-1 min-w-0">
                   <h4 className="font-medium text-gray-900 truncate">{item.name}</h4>
-                  <p className="text-sm text-gray-500">${item.price.toFixed(2)} each</p>
+                  <p className="text-sm text-gray-500">{formatCurrency(item.price)} each</p>
                 </div>
 
                 {/* Quantity Controls */}
@@ -82,7 +83,7 @@ function BillingCart({ cart, onUpdateQuantity, onRemoveItem, onCheckout }) {
                 {/* Price and Remove */}
                 <div className="text-right">
                   <p className="font-semibold text-gray-900">
-                    ${(item.price * item.quantity).toFixed(2)}
+                    {formatCurrency(item.price * item.quantity)}
                   </p>
                   <motion.button
                     whileTap={{ scale: 0.9 }}
@@ -118,15 +119,15 @@ function BillingCart({ cart, onUpdateQuantity, onRemoveItem, onCheckout }) {
           <div className="space-y-2">
             <div className="flex justify-between text-sm">
               <span className="text-gray-600">Subtotal</span>
-              <span className="font-medium">${subtotal.toFixed(2)}</span>
+              <span className="font-medium">{formatCurrency(subtotal)}</span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-gray-600">Tax (8%)</span>
-              <span className="font-medium">${tax.toFixed(2)}</span>
+              <span className="font-medium">{formatCurrency(tax)}</span>
             </div>
             <div className="border-t border-gray-200 pt-2 flex justify-between text-lg font-bold">
               <span>Total</span>
-              <span className="text-primary-600">${total.toFixed(2)}</span>
+              <span className="text-primary-600">{formatCurrency(total)}</span>
             </div>
           </div>
 

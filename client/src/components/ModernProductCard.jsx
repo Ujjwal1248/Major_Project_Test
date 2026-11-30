@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { motion } from 'framer-motion'
 import { Calendar, AlertTriangle, Eye, Edit, Trash2, Heart } from 'lucide-react'
 import ProductImage from './ProductImage'
+import { formatCurrency } from '../utils/currency'
 
 const ModernProductCard = memo(function ModernProductCard({
   product,
@@ -172,7 +173,7 @@ const ModernProductCard = memo(function ModernProductCard({
             <div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">Price</p>
               <p className="font-bold text-primary-700 dark:text-primary-400">
-                ${parseFloat(product.selling_price).toFixed(2)}
+                {formatCurrency(product.selling_price)}
               </p>
             </div>
             <div className="text-right">

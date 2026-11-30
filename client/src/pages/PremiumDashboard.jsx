@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import api from '../api/axios'
 import { getLowStockProducts } from '../api/productService'
+import { formatCurrency } from '../utils/currency'
 import {
   PremiumCard, KPICard, CardSkeleton, DashboardSkeleton, AnimatedCounter,
   PremiumButton, containerVariants, itemVariants
@@ -206,7 +207,7 @@ function PremiumDashboard() {
                   <p className="text-sm text-slate-400 mb-2">Daily Average</p>
                   <div className="flex items-end gap-2">
                     <span className="text-3xl font-bold text-indigo-200">
-                      ${Number(avgRevenue).toLocaleString()}
+                      {formatCurrency(avgRevenue)}
                     </span>
                   </div>
                   <div className="mt-4 flex items-center gap-2 text-green-400 text-sm">

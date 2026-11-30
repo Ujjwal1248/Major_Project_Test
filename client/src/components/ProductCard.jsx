@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion'
 import { ShoppingCart, Package } from 'lucide-react'
+import { formatCurrency } from '../utils/currency'
 
 function ProductCard({ product, onAddToCart, showAddToCart = true }) {
   const getStockStatus = (quantity) => {
@@ -32,7 +33,7 @@ function ProductCard({ product, onAddToCart, showAddToCart = true }) {
 
         <div className="flex items-center justify-between">
           <span className="text-2xl font-bold text-primary-600">
-            ${product.price?.toFixed(2)}
+            {formatCurrency(product.price)}
           </span>
           <span className={`px-2 py-1 rounded-full text-xs font-medium ${stockStatus.bg} ${stockStatus.color}`}>
             {stockStatus.text}

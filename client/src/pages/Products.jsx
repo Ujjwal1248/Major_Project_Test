@@ -16,6 +16,7 @@ import ProductImage from '../components/ProductImage'
 import BarcodeScanner from '../components/BarcodeScanner'
 import { useNavigate } from 'react-router-dom'
 import { useLocation } from 'react-router-dom'
+import { formatCurrency } from '../utils/currency'
 
 function Products() {
   const toast = useToast()
@@ -462,14 +463,14 @@ function Products() {
       key: 'cost_price',
       label: 'Cost',
       render: (value) => Number(value) > 0
-        ? `$${Number(value).toFixed(2)}`
+        ? formatCurrency(value)
         : <span className="text-amber-700 font-medium">Not set</span>
     },
     {
       key: 'selling_price',
       label: 'Price',
       render: (value) => Number(value) > 0
-        ? `$${Number(value).toFixed(2)}`
+        ? formatCurrency(value)
         : <span className="text-amber-700 font-medium">Not set</span>
     },
     {
@@ -496,7 +497,7 @@ function Products() {
 
   const handleViewDetails = useCallback((product) => {
     // Could open a modal or navigate to details page
-    alert(`Product Details:\n\nName: ${product.name}\nSKU: ${product.sku}\nCategory: ${product.category}\nBrand: ${product.brand}\nPrice: $${product.selling_price}\nStock: ${product.stock_quantity}\nExpiry: ${product.expiry_date || 'N/A'}`)
+    alert(`Product Details:\n\nName: ${product.name}\nSKU: ${product.sku}\nCategory: ${product.category}\nBrand: ${product.brand}\nPrice: ${formatCurrency(product.selling_price)}\nStock: ${product.stock_quantity}\nExpiry: ${product.expiry_date || 'N/A'}`)
   }, [])
 
   // Debug: Log component mount

@@ -103,7 +103,7 @@ function Sidebar() {
             </div>
             <div className="flex justify-between">
               <span className="text-gray-600">Revenue</span>
-              <span className="font-medium text-success">$45.3K</span>
+              <span className="font-medium text-success">₹45.3K</span>
             </div>
           </div>
         </div>

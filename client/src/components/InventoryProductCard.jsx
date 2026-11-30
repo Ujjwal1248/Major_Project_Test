@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { motion } from 'framer-motion'
 import { Calendar, AlertTriangle, Eye, Edit, Trash2 } from 'lucide-react'
 import ProductImage from './ProductImage'
+import { formatCurrency } from '../utils/currency'
 
 // Memoized ProductCard to prevent unnecessary re-renders
 const InventoryProductCard = memo(function InventoryProductCard({
@@ -173,11 +174,11 @@ const InventoryProductCard = memo(function InventoryProductCard({
           <div>
             <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">Price</p>
             <p className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
-              ${parseFloat(product.selling_price).toFixed(2)}
+              {formatCurrency(product.selling_price)}
             </p>
             {product.cost_price && (
               <p className="text-xs text-gray-400 dark:text-slate-500 mt-0.5">
-                Cost: ${parseFloat(product.cost_price).toFixed(2)}
+                Cost: {formatCurrency(product.cost_price)}
               </p>
             )}
           </div>

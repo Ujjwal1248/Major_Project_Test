@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const pool = require('../db/db');
 const { createBatch } = require('../utils/inventory-batches');
+const { getDemoProductPrice } = require('../utils/demo-product-pricing');
 
 const mode = process.argv.includes('--mode')
   ? process.argv[process.argv.indexOf('--mode') + 1]
@@ -186,11 +187,13 @@ async function seed() {
     for (let i = 1; i <= PRODUCT_COUNT; i += 1) {
       const index = offsets.product_offset + i;
       const [category, brands, minPrice, maxPrice] = randomItem(categories);
-      const sellingPrice = money(integer(minPrice * 100, maxPrice * 100) / 100);
-      const costPrice = money(sellingPrice * (integer(45, 80) / 100));
+      const name = productName(category, index - 1);
+      const sellingPrice = getDemoProductPrice(name)
+        ?? Math.round(integer(minPrice, maxPrice) / 10) * 10;
+      const costPrice = money(sellingPrice * (integer(55, 70) / 100));
       const lowStock = index % 17 === 0;
       products.push([
-        productName(category, index - 1), `${PREFIX}${category.slice(0, 3).toUpperCase()}-${String(index).padStart(5, '0')}`,
+        name, `${PREFIX}${category.slice(0, 3).toUpperCase()}-${String(index).padStart(5, '0')}`,
         category, randomItem(brands), costPrice, sellingPrice, index % 9 === 0 ? integer(5, 20) : 0,
         lowStock ? integer(0, 6) : integer(20, 250), lowStock ? integer(10, 25) : integer(8, 35),
         index % 29 === 0 ? new Date(Date.now() - 86400000 * integer(1, 90)) : null, true

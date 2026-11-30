@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import api from '../api/axios'
 import { getLowStockProducts } from '../api/productService'
+import { formatCurrency } from '../utils/currency'
 import {
   PremiumCard, KPICard, CardSkeleton, DashboardSkeleton, PremiumBadge,
   containerVariants, itemVariants
@@ -258,7 +259,7 @@ function PremiumAnalytics() {
               <div className="p-6">
                 <p className="text-sm text-slate-400 mb-3">Avg Order Value</p>
                 <p className="text-3xl font-bold text-indigo-300 mb-4">
-                  ${Number(analyticsData.avgOrderValue).toFixed(2)}
+                  {formatCurrency(analyticsData.avgOrderValue)}
                 </p>
                 <div className="flex items-center gap-2 text-green-400 text-sm">
                   <TrendingUp className="w-4 h-4" />

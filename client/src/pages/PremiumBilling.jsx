@@ -10,6 +10,7 @@ import {
 } from '../components/Premium'
 import { useToast } from '../components/Toast'
 import { getProducts } from '../api/productService'
+import { formatCurrency } from '../utils/currency'
 
 function PremiumBilling() {
   const toast = useToast()
@@ -168,7 +169,7 @@ function PremiumBilling() {
                           <p className="text-xs text-slate-400">{product.category}</p>
                         </div>
                         <span className="text-indigo-300 font-bold">
-                          ${Number(product.selling_price).toFixed(2)}
+                          {formatCurrency(product.selling_price)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-xs text-slate-400">
@@ -216,7 +217,7 @@ function PremiumBilling() {
                                 {item.name}
                               </p>
                               <p className="text-xs text-slate-400">
-                                ${Number(item.selling_price).toFixed(2)} each
+                                {formatCurrency(item.selling_price)} each
                               </p>
                             </div>
                             <button
@@ -247,7 +248,7 @@ function PremiumBilling() {
                               +
                             </button>
                             <span className="ml-auto text-sm font-semibold text-indigo-300">
-                              ${(item.selling_price * item.quantity).toFixed(2)}
+                              {formatCurrency(item.selling_price * item.quantity)}
                             </span>
                           </div>
                         </motion.div>
@@ -257,7 +258,7 @@ function PremiumBilling() {
                     <div className="space-y-3 pt-4 border-t border-slate-600/50">
                       <div className="flex justify-between text-sm">
                         <span className="text-slate-400">Subtotal:</span>
-                        <span className="text-slate-100">${subtotal.toFixed(2)}</span>
+                        <span className="text-slate-100">{formatCurrency(subtotal)}</span>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -276,18 +277,18 @@ function PremiumBilling() {
                       {discountAmount > 0 && (
                         <div className="flex justify-between text-sm">
                           <span className="text-green-400">Discount:</span>
-                          <span className="text-green-300">-${discountAmount.toFixed(2)}</span>
+                          <span className="text-green-300">-{formatCurrency(discountAmount)}</span>
                         </div>
                       )}
 
                       <div className="flex justify-between text-sm">
                         <span className="text-slate-400">Tax (10%):</span>
-                        <span className="text-slate-100">${tax.toFixed(2)}</span>
+                        <span className="text-slate-100">{formatCurrency(tax)}</span>
                       </div>
 
                       <div className="flex justify-between text-lg font-bold pt-2 border-t border-slate-600/50">
                         <span className="text-slate-100">Total:</span>
-                        <span className="text-indigo-300">${grandTotal.toFixed(2)}</span>
+                        <span className="text-indigo-300">{formatCurrency(grandTotal)}</span>
                       </div>
 
                       <PremiumButton

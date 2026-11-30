@@ -4,6 +4,7 @@ import { Package, ShoppingCart, DollarSign, Filter } from 'lucide-react'
 import api from '../api/axios'
 import { Table } from '../components/Table'
 import { TableSkeleton } from '../components/PageSkeleton'
+import { formatCurrency } from '../utils/currency'
 
 const FILTER_OPTIONS = [
   { key: 'today', label: 'Today' },
@@ -70,7 +71,7 @@ function Inventory() {
     { key: 'category', label: 'Category', render: (value) => value || 'N/A' },
     { key: 'brand', label: 'Brand', render: (value) => value || 'N/A' },
     { key: 'units_sold', label: 'Units Sold', render: (value) => Number(value || 0) },
-    { key: 'revenue', label: 'Revenue', render: (value) => `$${Number(value || 0).toFixed(2)}` },
+    { key: 'revenue', label: 'Revenue', render: (value) => formatCurrency(value) },
     {
       key: 'sale_lines',
       label: 'Bill Lines',
@@ -128,7 +129,7 @@ function Inventory() {
         />
         <MetricCard
           title='Total Revenue'
-          value={`$${summary.total_revenue.toFixed(2)}`}
+          value={formatCurrency(summary.total_revenue)}
           icon={DollarSign}
           colorClass='bg-emerald-50 text-emerald-600'
         />

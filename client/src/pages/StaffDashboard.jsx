@@ -8,6 +8,7 @@ import { StatsCard } from '../components/Cards'
 import { Table } from '../components/Table'
 import { SalesChart } from '../components/Charts'
 import { useToast } from '../components/Toast'
+import { formatCurrency } from '../utils/currency'
 
 function StaffDashboard() {
   const navigate = useNavigate()
@@ -48,7 +49,7 @@ function StaffDashboard() {
         name: p.name,
         category: p.category,
         stock: p.stock_quantity,
-        price: `$${p.selling_price}`,
+        price: formatCurrency(p.selling_price),
         status: Number(p.stock_quantity) === 0
           ? 'Out of Stock'
           : Number(p.stock_quantity) <= Number(p.reorder_level || 10)

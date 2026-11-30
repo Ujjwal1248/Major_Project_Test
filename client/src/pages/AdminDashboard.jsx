@@ -7,6 +7,7 @@ import { Table } from '../components/Table'
 import { RevenueChart, DemandForecastChart, InventoryTrendChart } from '../components/Charts'
 import { getLowStockProducts } from '../api/productService'
 import { useNavigate } from 'react-router-dom'
+import { formatCurrency } from '../utils/currency'
 
 function AdminDashboard() {
   const navigate = useNavigate()
@@ -69,7 +70,7 @@ function AdminDashboard() {
       const recentSales = sales.slice(0, 5).map((sale) => ({
         id: sale.id,
         product: sale.product_name,
-        amount: `$${Number(sale.total_amount || 0).toFixed(2)}`,
+        amount: formatCurrency(sale.total_amount),
         date: new Date(sale.sale_date).toLocaleDateString(),
         status: 'Completed'
       }))
@@ -129,7 +130,7 @@ function AdminDashboard() {
         stats: [
           {
             title: 'Total Revenue',
-            value: `$${totalRevenue.toLocaleString()}`,
+            value: formatCurrency(totalRevenue),
             icon: DollarSign,
             color: 'indigo'
           },
@@ -147,7 +148,7 @@ function AdminDashboard() {
           },
           {
             title: "Today's Sales",
-            value: `$${todaySales.toLocaleString()}`,
+            value: formatCurrency(todaySales),
             icon: ShoppingCart,
             color: 'green'
           }
@@ -232,7 +233,7 @@ function AdminDashboard() {
 
         <GradientCard title="Performance" icon={TrendingUp} color="from-green-500 to-emerald-500">
           <div className="space-y-3">
-            <DataCard label="Avg Order Value" value={`$${dashboardData.quickStats.avgOrderValue.toFixed(2)}`} />
+            <DataCard label="Avg Order Value" value={formatCurrency(dashboardData.quickStats.avgOrderValue)} />
             <DataCard label="Growth Rate" value={dashboardData.quickStats.growthRate.toFixed(1)} suffix="%" />
             <DataCard label="Sales Records" value={dashboardData.recentSales.length} />
           </div>
@@ -240,7 +241,7 @@ function AdminDashboard() {
 
         <GradientCard title="Inventory Status" icon={Package} color="from-amber-500 to-orange-500">
           <div className="space-y-3">
-            <DataCard label="Total Stock Value" value={`$${dashboardData.quickStats.stockValue.toFixed(2)}`} />
+            <DataCard label="Total Stock Value" value={formatCurrency(dashboardData.quickStats.stockValue)} />
             <DataCard label="Avg Stock / Product" value={dashboardData.quickStats.avgStockPerProduct.toFixed(1)} />
             <DataCard label="Low Stock Items" value={dashboardData.lowStockItems.length} />
           </div>
