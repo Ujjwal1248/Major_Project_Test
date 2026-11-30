@@ -18,6 +18,10 @@ authorization and validation.
 
 - Role-based authentication for `admin`, `staff`, and `customer`
 - Product, SKU/barcode, stock, reorder-level, and expiry management
+- External HTTP/HTTPS product-image URLs with lazy loading and a shared
+  fallback; product images are never uploaded to local server storage
+- INR-formatted product, POS, inventory, and dashboard prices, with product-
+  specific prices for generated demo catalog items
 - Batch-level inventory aging and FEFO stock allocation across POS sales,
   reservations, stock adjustments, customer returns, and supplier receipts
 - Inventory Intelligence dashboard with product/category aging reports,
@@ -53,8 +57,9 @@ authorization and validation.
 - Role-aware AI Business Assistant for grounded sales, inventory, product,
   profit, period-comparison, and replenishment questions
 - PostgreSQL-backed notifications and audit logs
-- Responsive Orvix UI with light/dark theme, Framer Motion transitions, and
-  API-driven notification read state
+- Responsive Orvix UI with light/dark theme, route-level code splitting,
+  skeleton loading states, Framer Motion transitions, and API-driven
+  notification read state
 - Swagger API documentation at `/api-docs`
 
 ## Architecture
@@ -227,7 +232,16 @@ npm run start        # backend without watch mode
 npm run seed:demo    # repeatable DEMO- dataset
 npm run seed:live-test
 npm run seed:uci-retail --prefix server -- /path/to/OnlineRetail.csv
+npm --prefix server run prices:demo              # preview listed demo prices
+npm --prefix server run prices:demo -- --apply   # explicitly update them
 ```
+
+Product images are entered as public HTTP/HTTPS URLs in the product form or
+`image_url` CSV column. Invalid or unavailable links show a placeholder;
+existing database image values are not rewritten automatically. For older
+`DEMO-` catalog rows, `prices:demo` previews product-specific INR selling and
+cost prices by default. Review the preview before passing `--apply`; the
+script only targets the listed demo SKU range and Slippers SKU `111222`.
 
 ## Competitive pricing
 

@@ -564,12 +564,32 @@ database URL code. There is no need to change
 - Remember that some forecast results require sufficient sales history; the
   seeded sample data is useful for this demo.
 
-### Uploaded product images disappear
+### Product images and prices
 
-Product images are currently stored on the API's local filesystem. A service
-redeploy or instance replacement can remove them. For a short demo, avoid
-depending on user-uploaded images; persistent disk/object storage requires
-additional configuration.
+Product images use public HTTP/HTTPS URLs. Add or edit a product URL in the
+product form; CSV imports may include an `image_url` column. Product images
+are not uploaded to the API's local filesystem, and invalid or unreachable
+URLs display the client fallback. Keep the remote image host available to
+browser clients and permitted by the API's Content Security Policy. Legacy
+database image values are not migrated automatically.
+
+Generated demo products use product-specific INR prices. To inspect pricing
+updates for existing listed demo SKUs from an API shell connected to the
+intended database, preview first:
+
+```bash
+npm run prices:demo
+```
+
+Only after reviewing the preview, explicitly apply the demo-only changes:
+
+```bash
+npm run prices:demo -- --apply
+```
+
+The updater is read-only by default and targets only the listed `DEMO-` SKU
+range plus Slippers SKU `111222`. It updates current product prices, not
+historical invoices or sales.
 
 ### Build command or root directory errors
 

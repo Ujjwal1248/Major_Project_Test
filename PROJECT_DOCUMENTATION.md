@@ -1,7 +1,7 @@
 # IntelliStock / Orvix — Technical Project Reference
 
 > **Scope and evidence.** This reference describes the checked-out source in
-> this repository as inspected on 2026-11-29. Source code, route definitions,
+> this repository as inspected on 2026-11-30. Source code, route definitions,
 > SQL, package manifests, and existing tests are the primary evidence;
 > README/setup text is treated as supporting material. Statements labelled
 > **Verified** are directly supported by code or configuration. **Review
@@ -17,6 +17,8 @@
   checked-in example files.
 - Documented the inventory-batch migration, FEFO stock allocation, aging and
   forecast-based risk reporting, and their staff/admin dashboard/API.
+- Updated product-image, demo-pricing, INR display, and route-loading notes to
+  match the client and server implementation.
 - Updated the audit date and retained source-linked findings so follow-on
   developers can distinguish implemented behavior from policy risks.
 
@@ -50,7 +52,7 @@ inventory.
 | Browser client | JavaScript, React 18, React Router 6, Vite 5. Axios handles HTTP; Tailwind CSS 3, PostCSS, and project CSS provide styling. |
 | UI/data libraries | Framer Motion, Recharts, Lucide React, Swiper, Luxon, React Hook Form, Zod, Zustand, and resolver integration are declared in [client/package.json](client/package.json). `@tanstack/react-query` and the older `react-query` are both declared; the inspected active screens use Axios directly. |
 | API server | Node.js/CommonJS, Express 5, PostgreSQL via `pg`. Joi validates selected requests. |
-| API/security/operations libraries | `jsonwebtoken`, `bcrypt`/`bcryptjs`, `helmet`, `cors`, `compression`, `express-rate-limit`, `multer`, `sharp`, `csv-parser`, `winston`, Swagger JS Doc/UI, and UUID utilities. Razorpay SDK supports customer-order payments. Redis is optional in the cache helper. |
+| API/security/operations libraries | `jsonwebtoken`, `bcrypt`/`bcryptjs`, `helmet`, `cors`, `compression`, `express-rate-limit`, `multer`, `csv-parser`, `winston`, Swagger JS Doc/UI, and UUID utilities. Multer is used for temporary CSV imports, not product images. Razorpay SDK supports customer-order payments. Redis is optional in the cache helper. |
 | ML/analytics | Python, FastAPI, Uvicorn, SQLAlchemy, psycopg2, pandas, NumPy, scikit-learn `LinearRegression`, and joblib. Dependencies are listed in [ml-service/requirements.txt](ml-service/requirements.txt). |
 | Persistence | PostgreSQL holds application and forecast data. The ML service reads from the same database. |
 | External services | Apify actor API for competitive-price searches; Razorpay for customer checkout and webhook events; optional Redis for response caching. |
@@ -68,7 +70,9 @@ and lock files pin compatible dependency resolutions.
 │   └── src/
 │       ├── api/            Axios instance and feature API wrappers
 │       ├── components/     Layout, tables, charts, scanner, forms, UI kit
-│       └── pages/          Route-level screens and older screen variants
+│       ├── pages/          Route-level screens and older screen variants
+│       ├── productImageUrls.js  External fallback URLs for catalog products
+│       └── utils/          Shared client helpers, including INR formatting
 ├── server/                 Express API
 │   ├── controllers/        Business logic and SQL orchestration
 │   ├── db/                 PostgreSQL connection, schema, patches, migrations
@@ -77,7 +81,7 @@ and lock files pin compatible dependency resolutions.
 │   ├── scripts/            Demo-data and maintenance scripts
 │   ├── tests/              Node built-in test-runner unit tests
 │   ├── utils/              Cache, logging, sanitization, totals, signatures
-│   └── uploads/            Uploaded product media (runtime data)
+│   └── uploads/            CSV/runtime uploads; product images are external
 ├── ml-service/             FastAPI analytics/forecast service and unit tests
 │   ├── database.py         SQLAlchemy engine configuration
 │   ├── forecasting.py      Forecast feature engineering and model helper
@@ -94,7 +98,14 @@ and lock files pin compatible dependency resolutions.
 
 - [client/src/main.jsx](client/src/main.jsx) mounts the React application;
   [client/src/App.jsx](client/src/App.jsx) declares active routes and
-  client-side role guards.
+  client-side role guards. Route pages are lazy-loaded with a shared
+  [PageSkeleton](client/src/components/PageSkeleton.jsx) suspense fallback.
+- [client/src/components/ProductImage.jsx](client/src/components/ProductImage.jsx)
+  validates external image URLs and renders a fallback when a URL fails;
+  [client/src/productImageUrls.js](client/src/productImageUrls.js) provides
+  display-only external photo URLs for the listed demo product names.
+- [client/src/utils/currency.js](client/src/utils/currency.js) centralizes
+  Indian rupee formatting for price and monetary displays.
 - [client/src/api/axios.js](client/src/api/axios.js) attaches bearer tokens,
   handles `FormData`, and redirects to login on HTTP 401.
 - [server/server.js](server/server.js) composes middleware, mounts route
@@ -252,7 +263,7 @@ payload schemas and response examples are available through Swagger at
 | Base path | Main operations | Access enforced in routes |
 |---|---|---|
 | `/auth` | Register, login, current user, logout, change password, admin create-user | Registration/login public; password/current-user/logout require JWT; user creation admin only. |
-| `/products` | List/search/filter, metadata, low-stock, create/update/delete, stock patch, images, discounts, CSV upload | Catalog reads for all roles; stock/product management staff/admin; global discount and CSV upload admin only. |
+| `/products` | List/search/filter, metadata, low-stock, create/update/delete, stock patch, external image URLs, discounts, CSV upload | Catalog reads for all roles; stock/product management staff/admin; global discount and CSV upload admin only. |
 | `/sales` | Create sale and paginated/grouped history | Staff/admin. |
 | `/invoices` | Create/update/get/list invoices; low-stock alerts and acknowledgement | Staff/admin. |
 | `/dashboard` | KPIs, sales summaries, trends, revenue, products, profit, inventory and alerts | Admin-only for many dashboard metrics; several summaries/inventory views also allow staff. |
@@ -271,8 +282,9 @@ payload schemas and response examples are available through Swagger at
 | `/audit-logs` | View, summarize and clean audit records | Admin. |
 
 Additional server endpoints include `/` (health message), `/health/db`,
-`/api/profile`, `/api-docs`, and `/api-docs.json`. `/uploads` serves product
-media.
+`/api/profile`, `/api-docs`, and `/api-docs.json`. `/uploads` remains a static
+mount for the runtime upload directory, but new product images are external
+URLs and are not written there.
 
 **Not an active API group:** [server/routes/payment.routes.js](server/routes/payment.routes.js) defines
 standalone payment endpoints, but `server/server.js` does not mount this
@@ -299,10 +311,25 @@ within the purchase-request controller instead.
 - Product listing, text search, filters, pagination, metadata, low-stock
   listing, active-state filtering, create/update/delete, and CSV ingestion are
   implemented in [server/controllers/product.controller.js](server/controllers/product.controller.js).
-- Product images are uploaded through Multer, restricted by a declared MIME
-  type allowlist, and served beneath `/uploads`. The route attempts a Sharp
-  resize/WebP conversion; compression errors are logged but do not fail the
-  upload.
+- Product create/update accepts an optional public HTTP(S) `image_url`; image
+  files are not uploaded or compressed. Server validation rejects local paths
+  and unsupported URL schemes. CSV import remains a separate temporary file
+  upload workflow and may include an external `image_url`.
+- The shared `ProductImage` component prefers a valid stored URL, otherwise
+  uses a name-based external fallback for the listed demo catalog, and shows an
+  accessible placeholder if the image is unavailable. Existing legacy image
+  values are not migrated or rewritten by this fallback.
+- The client formats money as INR. Demo catalog prices are selected by product
+  template and tier in [server/utils/demo-product-pricing.js](server/utils/demo-product-pricing.js);
+  `seed-demo-data.js` uses those prices for new synthetic records. Existing
+  matching demo records can be previewed and explicitly updated with
+  `npm --prefix server run prices:demo` and
+  `npm --prefix server run prices:demo -- --apply`. The default command is
+  read-only; the apply command updates only the listed demo SKU range and
+  `111222` Slippers record, and does not change schema or historical sales.
+- Active route components are imported with `React.lazy` and use shared
+  suspense skeletons; product images use browser lazy loading and async
+  decoding to reduce initial work and layout disruption.
 - SKU/barcode values can be entered manually or read through browser
   `BarcodeDetector` when supported; see
   [client/src/components/BarcodeScanner.jsx](client/src/components/BarcodeScanner.jsx).
@@ -647,8 +674,10 @@ source venv/bin/activate
 uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-The Vite config uses port 5174 and proxies `/api` and `/uploads` to
-`localhost:5001`. Useful local endpoints are:
+The Vite config uses port 5174 and proxies `/api` and the legacy `/uploads`
+path to `localhost:5001`. Product image rendering uses external HTTP(S) URLs;
+the `/uploads` proxy is not a product-image upload mechanism. Useful local
+endpoints are:
 
 - Client: `http://localhost:5174`
 - API health: `http://localhost:5001/`
@@ -658,7 +687,9 @@ The Vite config uses port 5174 and proxies `/api` and `/uploads` to
 
 Root convenience commands include `npm run dev`, `npm run dev:server`,
 `npm run start`, `npm run seed:demo`, and `npm run seed:live-test`. The
-backend also provides `seed:uci-retail`, which imports historical UCI Online
+backend also provides `prices:demo`, which previews (or, with `--apply`,
+updates) selling and cost prices for the listed synthetic demo products.
+The backend also provides `seed:uci-retail`, which imports historical UCI Online
 Retail quantity/date rows from a locally supplied CSV for non-production
 forecast tests. Synthetic demo/live-test records remain separate from this
 attributed public source; see [TESTING_GUIDE.md](TESTING_GUIDE.md) for
@@ -678,7 +709,7 @@ review the generated configuration before use.
 - ML: from `ml-service`, `python -m unittest test_forecasting.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
-On 2026-11-29, the backend suite passed 67 tests, client ESLint passed, and the
+On 2026-11-30, the backend suite passed 77 tests, client ESLint passed, and the
 Vite production build completed successfully. Inventory intelligence tests
 cover calculation, POS batch allocation/rollback, purchase receipt expiry,
 route authorization, and validation; the database calls in workflow tests are

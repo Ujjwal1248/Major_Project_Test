@@ -68,6 +68,13 @@ surfaces, rounded cards, responsive spacing, Framer Motion transitions, and
 reduced-motion support through `prefers-reduced-motion`. Interactive controls
 include visible focus states and loading, empty, and error states.
 
+Route screens are loaded with `React.lazy`; the shared `PageSkeleton` is shown
+while a route chunk loads. Product images use public HTTP/HTTPS URLs, lazy
+loading, asynchronous decoding, and a fallback for invalid or failed URLs.
+Missing image URLs for the listed demo product names use client-side external
+photo mappings without changing database records. Money displays use the
+shared INR formatter in `src/utils/currency.js`.
+
 ## Competitive pricing UI
 
 The page sends the selected product ID and checked platforms to the backend.

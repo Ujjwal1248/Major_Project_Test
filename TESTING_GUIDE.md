@@ -48,6 +48,26 @@ The default run creates:
 The seed is safe to rerun: only rows marked with the `DEMO-` prefix are
 replaced. It does not delete or alter unrelated records.
 
+Demo product prices are generated from product-specific INR price bands and
+the product's Classic/Essential/Plus/Premium tier. To preview corrected
+selling and cost prices for the listed existing demo products, run:
+
+```bash
+npm --prefix server run prices:demo
+```
+
+The command is read-only unless explicitly passed `--apply`. Review its
+preview, then run the following only when you intend to change the listed demo
+catalog records:
+
+```bash
+npm --prefix server run prices:demo -- --apply
+```
+
+It targets `DEMO-` SKUs numbered 00001–00060 (excluding 00017) and the
+`111222` Slippers SKU. It updates product selling/cost prices, not schema or
+historical sale/invoice amounts. It does not change other products.
+
 For a smaller or larger dataset:
 
 ```bash
@@ -127,8 +147,14 @@ Sign in as the admin and test:
 1. **Dashboard** (`/admin`): KPI cards, revenue trends, top/low-performing
    products, profit, inventory valuation, and alert summaries.
 2. **Products** (`/products`): search, filtering, metadata, add/edit/delete,
-   product-code/SKU entry with camera barcode scanning, discounts, image upload,
-   bulk CSV upload, and pagination.
+   product-code/SKU entry with camera barcode scanning, discounts, external
+   HTTP/HTTPS image URL entry and preview, bulk CSV upload, and pagination.
+   Verify that an invalid or unreachable image URL shows the shared fallback.
+   CSV rows may provide an optional external `image_url`; image files are not
+   uploaded. The client also provides external photo fallbacks for the listed
+   demo product names when a row has no usable image URL. Confirm product
+   prices appear in INR and that direct route navigation shows its skeleton
+   while the route chunk loads.
 3. **Inventory** (`/inventory`): stock levels, low-stock alerts, and inventory
    actions.
 4. **Billing** (`/billing`): scan a product barcode or enter its SKU to add it
