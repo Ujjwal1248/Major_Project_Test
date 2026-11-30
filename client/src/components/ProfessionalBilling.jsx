@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Printer, Download, AlertCircle } from 'lucide-react'
-import html2canvas from 'html2canvas'
-import jsPDF from 'jspdf'
 import { getShopDetails, createInvoice } from '../api/shopService'
 import { useToast } from './Toast'
 
@@ -92,6 +90,10 @@ export function ProfessionalBilling({ cartItems = [], customerId = null, custome
       const element = document.getElementById('invoice-print')
       if (!element) return
 
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf')
+      ])
       const canvas = await html2canvas(element, {
         scale: 2,
         useCORS: true,

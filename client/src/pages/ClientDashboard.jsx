@@ -4,8 +4,9 @@ import { Bot, ChevronLeft, ChevronRight, Heart, Package, Plus, ShoppingBag, Shop
 import { useLocation } from 'react-router-dom'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
-import { getAssetUrl } from '../config'
+import ProductImage from '../components/ProductImage'
 import CustomerShoppingChat from './CustomerShoppingChat'
+import { CardGridSkeleton } from '../components/PageSkeleton'
 
 const API_PAGE_SIZE = 500
 const PRODUCT_PAGE_SIZE = 12
@@ -307,9 +308,7 @@ function ClientDashboard() {
           </div>
 
           {loading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-              Loading products…
-            </div>
+            <CardGridSkeleton count={6} />
           ) : pageError ? (
             <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200">
               {pageError}
@@ -327,11 +326,13 @@ function ClientDashboard() {
                     className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
                   >
                     <div className="flex h-40 items-center justify-center bg-slate-50 dark:bg-slate-800">
-                      {product.image_url ? (
-                        <img src={getAssetUrl(product.image_url)} alt={product.name} className="h-full w-full object-contain" />
-                      ) : (
-                        <Package className="h-10 w-10 text-slate-400" />
-                      )}
+                      <ProductImage
+                        src={product.image_url}
+                        alt={product.name}
+                        className="h-full w-full object-contain"
+                        fallbackClassName="flex h-full w-full items-center justify-center"
+                        iconClassName="h-10 w-10 text-slate-400"
+                      />
                     </div>
                     <div className="p-4">
                       <h2 className="truncate font-medium text-slate-900 dark:text-slate-100">{product.name}</h2>
@@ -418,9 +419,13 @@ function ClientDashboard() {
                   {cart.map(item => (
                     <div key={item.id} className="flex items-center gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
-                        {item.image_url
-                          ? <img src={getAssetUrl(item.image_url)} alt="" className="h-full w-full object-cover" />
-                          : <Package className="h-5 w-5 text-slate-400" />}
+                        <ProductImage
+                          src={item.image_url}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          fallbackClassName="flex h-full w-full items-center justify-center"
+                          iconClassName="h-5 w-5 text-slate-400"
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">{item.name}</p>

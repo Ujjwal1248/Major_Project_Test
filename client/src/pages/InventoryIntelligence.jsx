@@ -9,6 +9,7 @@ import {
   Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis
 } from 'recharts'
 import api from '../api/axios'
+import { TableSkeleton } from '../components/PageSkeleton'
 
 const money = (value) => new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -618,7 +619,7 @@ function Pagination({ page, pageCount, total, pageSize, onPageChange, label }) {
 }
 
 function Loading() {
-  return <div className='flex min-h-[320px] items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 dark:border-slate-800 dark:bg-dark-card'><RefreshCw className='animate-spin text-primary-600' size={18} />Calculating batch aging and demand risk…</div>
+  return <div className='min-h-[320px] rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-dark-card'><TableSkeleton rows={6} columns={5} /></div>
 }
 
 export default InventoryIntelligence

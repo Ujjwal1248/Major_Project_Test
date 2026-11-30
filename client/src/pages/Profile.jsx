@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
+import { PageSkeleton } from '../components/PageSkeleton'
 
 const DEFAULT_PREFERENCES = {
   emailNotifications: true,
@@ -169,11 +170,7 @@ function Profile() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-      </div>
-    )
+    return <PageSkeleton />
   }
 
   return (

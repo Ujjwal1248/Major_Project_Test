@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Check, ClipboardList, RefreshCw, X } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
+import { TableSkeleton } from '../components/PageSkeleton'
 
 const money = value => `₹${Number(value || 0).toFixed(2)}`
 
@@ -90,8 +91,8 @@ function PurchaseApproval() {
       </header>
 
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-          Loading purchase requests…
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <TableSkeleton rows={5} columns={5} />
         </div>
       ) : requests.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-700 dark:bg-slate-900">

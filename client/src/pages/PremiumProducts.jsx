@@ -10,7 +10,7 @@ import {
 } from '../components/Premium'
 import { useToast } from '../components/Toast'
 import { getProducts, deleteProduct } from '../api/productService'
-import { getAssetUrl } from '../config'
+import ProductImage from '../components/ProductImage'
 
 function PremiumProducts() {
   const toast = useToast()
@@ -168,17 +168,13 @@ function PremiumProducts() {
                         className="h-full flex flex-col"
                       >
                         <div className="relative overflow-hidden bg-gradient-to-br from-indigo-500/20 to-purple-500/20 h-48">
-                          {product.image_url ? (
-                            <img
-                              src={getAssetUrl(product.image_url)}
-                              alt={product.name}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Package className="w-16 h-16 text-slate-400/50" />
-                            </div>
-                          )}
+                          <ProductImage
+                            src={product.image_url}
+                            alt={product.name}
+                            className="h-full w-full object-cover"
+                            fallbackClassName="flex h-full w-full items-center justify-center"
+                            iconClassName="h-16 w-16 text-slate-400/50"
+                          />
                           <div className="absolute inset-0 bg-gradient-to-t from-slate-900/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-4 gap-2">
                             <motion.button
                               whileHover={{ scale: 1.1 }}
@@ -287,15 +283,13 @@ function PremiumProducts() {
                       <PremiumCard variant="glass" glow={stockStatus.color}>
                         <div className="p-6 flex items-center gap-6">
                           <div className="w-24 h-24 rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center flex-shrink-0">
-                            {product.image_url ? (
-                              <img
-                                src={getAssetUrl(product.image_url)}
-                                alt={product.name}
-                                className="w-full h-full object-cover rounded-lg"
-                              />
-                            ) : (
-                              <Package className="w-8 h-8 text-slate-400/50" />
-                            )}
+                            <ProductImage
+                              src={product.image_url}
+                              alt={product.name}
+                              className="h-full w-full rounded-lg object-cover"
+                              fallbackClassName="flex h-full w-full items-center justify-center"
+                              iconClassName="h-8 w-8 text-slate-400/50"
+                            />
                           </div>
 
                           <div className="flex-1 min-w-0">

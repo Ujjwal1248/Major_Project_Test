@@ -62,34 +62,13 @@ export const filterProducts = async (filters = {}) => {
   return response.data
 }
 
-const buildFormData = (data) => {
-  if (data instanceof FormData) {
-    return data
-  }
-
-  const formData = new FormData()
-  Object.entries(data).forEach(([key, value]) => {
-    if (value === undefined || value === null) return
-    if (value === '' && key !== 'expiry_date') return
-
-    if (key === 'image' && value instanceof File) {
-      formData.append('image', value)
-    } else {
-      formData.append(key, value)
-    }
-  })
-  return formData
-}
-
 export const createProduct = async (productData) => {
-  const formData = buildFormData(productData)
-  const response = await api.post('/products', formData)
+  const response = await api.post('/products', productData)
   return response.data
 }
 
 export const updateProduct = async (id, productData) => {
-  const formData = buildFormData(productData)
-  const response = await api.put(`/products/${id}`, formData)
+  const response = await api.put(`/products/${id}`, productData)
   return response.data
 }
 

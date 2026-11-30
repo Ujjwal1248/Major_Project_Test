@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Loader2, MessageSquare, Package, Send, ShoppingCart, Sparkles, UserRound } from 'lucide-react'
 import api from '../api/axios'
-import { getAssetUrl } from '../config'
+import ProductImage from '../components/ProductImage'
 
 const STORAGE_PREFIX = 'orvix-customer-shopping:'
 const STARTER_MESSAGE = {
@@ -282,9 +282,13 @@ function ShoppingResult({ block, cart, quickAdd, busy }) {
                 return (
                   <article key={product.id} className='overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700'>
                     <div className='flex h-28 items-center justify-center bg-slate-50 dark:bg-slate-800'>
-                      {product.image_url
-                        ? <img src={getAssetUrl(product.image_url)} alt={product.name} className='h-full w-full object-contain' />
-                        : <Package className='text-slate-400' size={26} />}
+                      <ProductImage
+                        src={product.image_url}
+                        alt={product.name}
+                        className='h-full w-full object-contain'
+                        fallbackClassName='flex h-full w-full items-center justify-center'
+                        iconClassName='h-[26px] w-[26px] text-slate-400'
+                      />
                     </div>
                     <div className='p-3'>
                       <h4 className='line-clamp-2 text-sm font-semibold text-slate-900 dark:text-slate-100'>{product.name}</h4>

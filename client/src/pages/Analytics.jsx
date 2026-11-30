@@ -5,6 +5,7 @@ import {
   TrendingUp, AlertTriangle, ShoppingBag, RefreshCw, X
 } from 'lucide-react'
 import api from '../api/axios'
+import { PageSkeleton } from '../components/PageSkeleton'
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, PieChart, Pie, Cell, LabelList, AreaChart, Area
@@ -393,14 +394,7 @@ function Analytics() {
   }, {})).sort((left, right) => left.date.localeCompare(right.date))
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-96">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-primary-100 border-t-primary-600 rounded-full animate-spin" />
-          <p className="text-sm text-gray-500 dark:text-slate-400 font-medium">Loading analytics...</p>
-        </div>
-      </div>
-    )
+    return <PageSkeleton />
   }
 
   const kpiCards = [

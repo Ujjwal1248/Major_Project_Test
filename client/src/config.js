@@ -8,5 +8,16 @@ export const getAssetUrl = (path) => {
   return `${API_ORIGIN}${path.startsWith('/') ? path : `/${path}`}`;
 };
 
+export const getExternalImageUrl = (value) => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+};
+
 // Other configs
 export const APP_NAME = 'Orvix';

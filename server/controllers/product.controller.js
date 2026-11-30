@@ -12,6 +12,7 @@ const logger = require("../utils/logger");
 const { sanitizeProductData } = require("../utils/sanitize");
 const { getCache, setCache, delPattern } = require("../utils/cache");
 const { changeProductStock, createBatch, isValidDateOnly } = require("../utils/inventory-batches");
+const { normalizeExternalImageUrl, resolveProductImageUrl } = require("../utils/external-image-url");
 
 // ── Add Product ───────────────────────────────────────────────────────────────
 const addProduct = async (req, res) => {
@@ -28,8 +29,7 @@ const addProduct = async (req, res) => {
       selling_price,
       stock_quantity,
       expiry_date,
-      image_url,
-      delete_existing_image
+      image_url
     } = req.body;
 
     // Sanitize text fields to prevent XSS
@@ -39,13 +39,7 @@ const addProduct = async (req, res) => {
     brand = sanitized.brand;
     description = sanitized.description || '';
 
-    let finalImageUrl = image_url || null;
-
-    // If req.file exists, multer already uploaded it and compressed it
-    // The filename is already in req.file.filename
-    if (req.file) {
-      finalImageUrl = `/uploads/${req.file.filename}`;
-    }
+    const finalImageUrl = normalizeExternalImageUrl(image_url);
 
     if (!name || cost_price == null || selling_price == null || stock_quantity == null) {
       return res.status(400).json({
@@ -95,7 +89,11 @@ const addProduct = async (req, res) => {
     if (error.code === '23505' && error.constraint?.includes('sku')) {
       return res.status(409).json({ success: false, message: "A product with this SKU already exists" });
     }
-    res.status(500).json({ success: false, message: "Server error", error: process.env.NODE_ENV === 'development' ? error.message : undefined });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : "Server error",
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
   } finally {
     client.release();
   }
@@ -105,7 +103,6 @@ const addProduct = async (req, res) => {
 const updateProduct = async (req, res) => {
   const client = await pool.connect();
   let transactionStarted = false;
-  let oldImageUrl = null;
   let finalImageUrl = null;
   try {
     const { id } = req.params;
@@ -138,23 +135,13 @@ const updateProduct = async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
     const existingProduct = existingResult.rows[0];
-    oldImageUrl = existingProduct.image_url;
     description = sanitized.description ?? existingProduct.description ?? '';
 
-    // Determine final image URL
-    finalImageUrl = oldImageUrl; // Start with existing
-
-    if (delete_existing_image === 'true') {
-      // Explicitly delete image
-      finalImageUrl = null;
-    } else if (req.file) {
-      // New image uploaded
-      finalImageUrl = `/uploads/${req.file.filename}`;
-    } else if (image_url) {
-      // External image URL provided
-      finalImageUrl = image_url;
-    }
-    // else: keep existing (finalImageUrl already = oldImageUrl)
+    finalImageUrl = resolveProductImageUrl(
+      existingProduct.image_url,
+      image_url,
+      delete_existing_image
+    );
 
     if (!name || cost_price == null || selling_price == null || stock_quantity == null) {
       await client.query('ROLLBACK');
@@ -195,21 +182,6 @@ const updateProduct = async (req, res) => {
     }
     await client.query('COMMIT');
     transactionStarted = false;
-
-    // Delete old image file asynchronously if it exists and we're replacing/removing it
-    if (oldImageUrl && oldImageUrl !== finalImageUrl) {
-      const fs = require('fs');
-      const path = require('path');
-      const oldImagePath = path.resolve(__dirname, '..', '.' + oldImageUrl);
-      try {
-        await fs.promises.unlink(oldImagePath);
-      } catch (unlinkError) {
-        if (unlinkError.code !== 'ENOENT') {
-          logger.error('Failed to delete old image:', unlinkError.message);
-        }
-        // Don't fail the request if delete fails
-      }
-    }
 
     // Invalidate caches after product update
     await delPattern('products:*');
@@ -372,21 +344,6 @@ const deleteProduct = async (req, res) => {
       });
     }
 
-    // First, delete the image file asynchronously if exists
-    const product = await pool.query('SELECT image_url FROM products WHERE id=$1', [id]);
-    if (product.rows[0]?.image_url) {
-      const fs = require('fs');
-      const path = require('path');
-      const imagePath = path.resolve(__dirname, '..', '.' + product.rows[0].image_url);
-      try {
-        await fs.promises.unlink(imagePath);
-      } catch (unlinkError) {
-        if (unlinkError.code !== 'ENOENT') {
-          logger.error('Failed to delete product image:', unlinkError.message);
-        }
-      }
-    }
-
     const result = await pool.query('DELETE FROM products WHERE id=$1', [id]);
 
     if (result.rowCount === 0) {
@@ -416,15 +373,13 @@ const getProductImage = async (req, res) => {
       return res.status(404).json({ success: false, message: "Image not found" });
     }
 
-    const fs = require('fs');
-    const path = require('path');
-    const imagePath = path.resolve(__dirname, '..', '.' + product.rows[0].image_url);
-
-    if (!fs.existsSync(imagePath)) {
-      return res.status(404).json({ success: false, message: "Image file not found" });
+    let imageUrl;
+    try {
+      imageUrl = normalizeExternalImageUrl(product.rows[0].image_url);
+    } catch {
+      return res.status(404).json({ success: false, message: "Image is not externally hosted" });
     }
-
-    res.sendFile(imagePath);
+    return res.redirect(302, imageUrl);
 
   } catch (error) {
     logger.error("getProductImage:", error.message);
@@ -443,29 +398,11 @@ const deleteProductImage = async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
-    // If product has an existing image, delete it asynchronously
-    if (product.rows[0].image_url) {
-      const fs = require('fs');
-      const path = require('path');
-      const oldImagePath = path.resolve(__dirname, '..', '.' + product.rows[0].image_url);
-
-      try {
-        await fs.promises.unlink(oldImagePath);
-      } catch (unlinkError) {
-        if (unlinkError.code !== 'ENOENT') {
-          logger.error('Failed to delete image:', unlinkError.message);
-        }
-      }
-    }
-
-    // Clear image_url from database
     const result = await pool.query(
       'UPDATE products SET image_url = NULL WHERE id=$1 RETURNING *',
       [id]
     );
-
-    // If a new image was uploaded in this request, it's already saved by addProduct/updateProduct logic
-    // We only cleared the old one, so the new one (if any) stays
+    await delPattern('products:*');
 
     res.status(200).json({
       success: true,
@@ -860,6 +797,7 @@ const uploadProductsCSV = async (req, res) => {
               category,
               brand,
               expiry_date,
+              image_url,
               rowNumber
             } = row;
 
@@ -927,6 +865,14 @@ const uploadProductsCSV = async (req, res) => {
               brand: rawBrand
             });
 
+            let externalImageUrl;
+            try {
+              externalImageUrl = normalizeExternalImageUrl(image_url);
+            } catch {
+              validationErrors.push({ row: rowNumber, reason: 'Image URL must use HTTP or HTTPS' });
+              continue;
+            }
+
             validProducts.push({
               name: sanitized.name,
               sku: finalSKU,
@@ -936,6 +882,7 @@ const uploadProductsCSV = async (req, res) => {
               category: sanitized.category,
               brand: sanitized.brand,
               expiry_date: (expiry_date && expiry_date.trim()) || null,
+              image_url: externalImageUrl,
               rowNumber
             });
           }
@@ -995,7 +942,7 @@ const uploadProductsCSV = async (req, res) => {
               p.selling_price,
               p.stock_quantity,
               p.expiry_date,
-              null  // image_url
+              p.image_url
             ]);
 
             // Build bulk insert query

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
-import { getAssetUrl } from '../config'
+import ProductImage from '../components/ProductImage'
 
 function Billing() {
   const toast = useToast()
@@ -503,9 +503,13 @@ function Billing() {
                     >
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">
-                          {product.image_url && (
-                            <img className="w-10 h-10 rounded-lg mr-3 object-cover" src={getAssetUrl(product.image_url)} alt={product.name} />
-                          )}
+                          <ProductImage
+                            src={product.image_url}
+                            alt={product.name}
+                            className="mr-3 h-10 w-10 rounded-lg object-cover"
+                            fallbackClassName="mr-3 flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100"
+                            iconClassName="h-5 w-5 text-slate-400"
+                          />
                           <div>
                             <div className="font-medium text-slate-900">{product.name}</div>
                             <div className="text-xs text-slate-500">{product.sku}</div>

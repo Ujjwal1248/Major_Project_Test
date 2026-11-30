@@ -209,7 +209,9 @@ export function ModernDashboardLayout({ children }) {
       {/* Logo */}
       <div className={`flex items-center ${collapsed ? 'justify-center px-4' : 'px-5'} py-4 border-b border-gray-100 dark:border-slate-800`}>
         <img
-          src="/orvix-logo.png"
+          src="/orvix-logo.jpg"
+          width="660"
+          height="230"
           alt={`${APP_NAME} — Smarter Stock. Stronger Business.`}
           title={APP_NAME}
           className={collapsed ? 'h-9 w-9 object-cover object-left' : 'h-12 w-[138px] object-contain'}

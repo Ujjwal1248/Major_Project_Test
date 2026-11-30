@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Building2, Upload, Save, Loader2, FileText } from 'lucide-react'
 import { getShopDetails, createOrUpdateShopDetails } from '../api/shopService'
 import { useToast } from '../components/Toast'
+import { PageSkeleton } from '../components/PageSkeleton'
 
 const OWNER_NAME_STORAGE_KEY = 'companyProfileOwnerName'
 const LOGO_DATA_STORAGE_KEY = 'companyProfileLogoData'
@@ -143,11 +144,7 @@ function CompanyProfile() {
   const compactInputClass = 'px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500'
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[320px]">
-        <Loader2 className="w-7 h-7 text-primary-600 animate-spin" />
-      </div>
-    )
+    return <PageSkeleton />
   }
 
   return (

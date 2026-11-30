@@ -1,9 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const multer = require('multer');
-const sharp = require('sharp');
 const { v4: uuidv4 } = require('uuid');
-const logger = require("../utils/logger");
 const fs = require("fs");
 const path = require("path");
 const productController = require("../controllers/product.controller");
@@ -15,56 +13,20 @@ const { productSchema, applyDiscountSchema, filterProductsSchema } = require("..
 const uploadsDirectory = path.resolve(__dirname, "..", "uploads");
 fs.mkdirSync(uploadsDirectory, { recursive: true });
 
-// Configure storage with UUID filenames and sharp optimization
-const storage = multer.diskStorage({
+// CSV imports are temporary; product images are external URLs and are never uploaded.
+const csvStorage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadsDirectory);
   },
-  filename: (req, file, cb) => {
-    const ext = file.mimetype.split('/')[1]; // jpeg, png, webp
-    cb(null, `${file.fieldname}-${uuidv4()}.${ext}`);
-  }
+  filename: (req, file, cb) => cb(null, `csv-${uuidv4()}.csv`)
 });
-
-// File filter - only images
-const fileFilter = (req, file, cb) => {
-  const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/avif'];
-  if (allowedTypes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new multer.MulterError('LIMIT_UNEXPECTED_FILE', 'Only image files are allowed (JPEG, PNG, WebP, AVIF)'), false);
-  }
-};
-
-const upload = multer({
-  storage,
-  fileFilter,
+const csvUpload = multer({
+  storage: csvStorage,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: 5 * 1024 * 1024,
     files: 1
   }
 });
-
-// Middleware to compress image after upload
-const compressImage = async (req, res, next) => {
-  if (!req.file) return next();
-
-  try {
-    const filename = req.file.filename;
-    const filepath = path.join(uploadsDirectory, filename);
-
-    // Compress and convert to webp for better performance
-    await sharp(filepath)
-      .resize(800, 800, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toFile(filepath);
-
-    next();
-  } catch (error) {
-    logger.error('Image compression error:', error.message);
-    next(); // Continue even if compression fails
-  }
-};
 
 /* ================= VIEW PRODUCTS ================= */
 /* Customer + Staff + Admin */
@@ -109,8 +71,6 @@ router.post(
   "/",
   verifyToken,
   authorizeRoles("staff", "admin"),
-  upload.single('image'),
-  compressImage,
   validate(productSchema),
   productController.addProduct
 );
@@ -121,8 +81,6 @@ router.put(
   "/:id",
   verifyToken,
   authorizeRoles("staff", "admin"),
-  upload.single('image'),
-  compressImage,
   validate(productSchema),
   productController.updateProduct
 );
@@ -177,7 +135,7 @@ router.post(
   "/upload-csv",
   verifyToken,
   authorizeRoles("admin"),
-  upload.single('csvFile'),
+  csvUpload.single('csvFile'),
   productController.uploadProductsCSV
 );
 

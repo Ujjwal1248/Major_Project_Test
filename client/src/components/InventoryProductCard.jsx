@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { motion } from 'framer-motion'
-import { Package, Calendar, AlertTriangle, Eye, Edit, Trash2 } from 'lucide-react'
-import { getAssetUrl } from '../config'
+import { Calendar, AlertTriangle, Eye, Edit, Trash2 } from 'lucide-react'
+import ProductImage from './ProductImage'
 
 // Memoized ProductCard to prevent unnecessary re-renders
 const InventoryProductCard = memo(function InventoryProductCard({
@@ -37,13 +37,6 @@ const InventoryProductCard = memo(function InventoryProductCard({
   }
 
   const stockStatus = getStockStatus(product.stock_quantity)
-
-  // Construct image URL
-  const getImageUrl = (imagePath) => {
-    return getAssetUrl(imagePath)
-  }
-
-  const imageUrl = getImageUrl(product.image_url)
 
   // Format date
   const formatDate = (dateString) => {
@@ -109,28 +102,13 @@ const InventoryProductCard = memo(function InventoryProductCard({
     >
       {/* Product Image */}
       <div className="relative w-full h-48 bg-gradient-to-br from-gray-50 dark:from-slate-700 to-gray-100 dark:to-slate-600 overflow-hidden">
-        {imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={product.name}
-            loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-            onError={(e) => {
-              e.target.style.display = 'none'
-              e.target.nextSibling.style.display = 'flex'
-            }}
-          />
-        ) : null}
-
-        {/* Fallback placeholder */}
-        {!imageUrl && (
-          <div className="w-full h-full flex items-center justify-center">
-            <div className="text-center">
-              <Package className="w-16 h-16 text-gray-300 dark:text-slate-500 mx-auto mb-2" />
-              <p className="text-sm text-gray-400 dark:text-slate-400">No image</p>
-            </div>
-          </div>
-        )}
+        <ProductImage
+          src={product.image_url}
+          alt={product.name}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+          fallbackClassName="flex h-full w-full items-center justify-center"
+          iconClassName="h-16 w-16 text-gray-300 dark:text-slate-500"
+        />
 
         {/* Expiry Warning Badge */}
         {expiringSoon && product.expiry_date && (

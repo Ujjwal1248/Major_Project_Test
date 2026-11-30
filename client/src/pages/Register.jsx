@@ -149,7 +149,9 @@ function Register() {
           className="text-center mb-8"
         >
           <img
-            src="/orvix-logo.png"
+            src="/orvix-logo.jpg"
+            width="660"
+            height="230"
             alt="Orvix — Smarter Stock. Stronger Business."
             className="h-auto w-56 max-w-full mx-auto mb-6"
           />

@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { motion } from 'framer-motion'
-import { Package, Calendar, AlertTriangle, Eye, Edit, Trash2, Heart } from 'lucide-react'
-import { getAssetUrl } from '../config'
+import { Calendar, AlertTriangle, Eye, Edit, Trash2, Heart } from 'lucide-react'
+import ProductImage from './ProductImage'
 
 const ModernProductCard = memo(function ModernProductCard({
   product,
@@ -40,12 +40,6 @@ const ModernProductCard = memo(function ModernProductCard({
   }
 
   const stockStatus = getStockStatus(product.stock_quantity)
-
-  const getImageUrl = (imagePath) => {
-    return getAssetUrl(imagePath)
-  }
-
-  const imageUrl = getImageUrl(product.image_url)
 
   const formatDate = (dateString) => {
     if (!dateString) return null
@@ -99,18 +93,13 @@ const ModernProductCard = memo(function ModernProductCard({
       <div className="relative h-full bg-white dark:bg-slate-800 rounded-xl border border-gray-100 dark:border-slate-700 shadow-sm group-hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col">
         {/* Image Container */}
         <div className="relative w-full h-48 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-slate-700 dark:to-slate-600 overflow-hidden">
-          {imageUrl ? (
-            <img
-              src={imageUrl}
-              alt={product.name}
-              loading="lazy"
-              className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Package className="w-16 h-16 text-gray-300 dark:text-slate-500" />
-            </div>
-          )}
+          <ProductImage
+            src={product.image_url}
+            alt={product.name}
+            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+            fallbackClassName="flex h-full w-full items-center justify-center"
+            iconClassName="h-16 w-16 text-gray-300 dark:text-slate-500"
+          />
 
           {/* Stock Status Badge */}
           <div className={`absolute top-3 right-3 flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold ${stockStatus.bg} ${stockStatus.text} backdrop-blur-sm`}>

@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { normalizeExternalImageUrl } = require('../utils/external-image-url');
 
 // User Registration/Login
 const registerSchema = Joi.object({
@@ -62,6 +63,23 @@ const productSchema = Joi.object({
     }),
   stock_quantity: Joi.number().integer().min(0).required(),
   expiry_date: Joi.date().iso().optional().allow(null, ''),
+  image_url: Joi.string()
+    .max(500)
+    .custom((value, helpers) => {
+      if (!value) return value;
+      try {
+        normalizeExternalImageUrl(value);
+        return value;
+      } catch {
+        return helpers.error('string.uri');
+      }
+    })
+    .optional()
+    .allow('', null)
+    .messages({ 'string.uri': 'Image URL must use HTTP or HTTPS and must not contain credentials' }),
+  delete_existing_image: Joi.alternatives()
+    .try(Joi.boolean(), Joi.string().valid('true', 'false'))
+    .optional(),
   discount_percentage: Joi.number().min(0).max(100).optional()
 });
 

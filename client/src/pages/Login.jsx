@@ -60,7 +60,9 @@ function Login() {
         {/* Logo */}
         <div className="relative z-10">
           <img
-            src="/orvix-logo.png"
+            src="/orvix-logo.jpg"
+            width="660"
+            height="230"
             alt="Orvix — Smarter Stock. Stronger Business."
             className="h-auto w-56 max-w-full"
           />
@@ -116,7 +118,7 @@ function Login() {
         >
           {/* Mobile Logo */}
           <div className="mb-10 lg:hidden">
-            <img src="/orvix-logo.png" alt="Orvix — Smarter Stock. Stronger Business." className="h-auto w-48" />
+            <img src="/orvix-logo.jpg" width="660" height="230" alt="Orvix — Smarter Stock. Stronger Business." className="h-auto w-48" />
           </div>
 
           {/* Heading */}

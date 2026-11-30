@@ -11,7 +11,8 @@ import { getProducts, createProduct, updateProduct, deleteProduct, filterProduct
 import { ModernAdvancedFilter } from '../components/ModernAdvancedFilter'
 import ModernProductCard from '../components/ModernProductCard'
 import { ProductCardGridSkeleton } from '../components/ProductCardSkeleton'
-import { getAssetUrl } from '../config'
+import { getExternalImageUrl } from '../config'
+import ProductImage from '../components/ProductImage'
 import BarcodeScanner from '../components/BarcodeScanner'
 import { useNavigate } from 'react-router-dom'
 import { useLocation } from 'react-router-dom'
@@ -39,7 +40,8 @@ function Products() {
     cost_price: '',
     selling_price: '',
     stock_quantity: '',
-    expiry_date: ''
+    expiry_date: '',
+    image_url: ''
   })
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -69,10 +71,7 @@ function Products() {
   // View mode: 'cards' (default) or 'table'
   const [viewMode, setViewMode] = useState('cards')
 
-  // Image upload state
-  const [imageFile, setImageFile] = useState(null)
-  const [imagePreview, setImagePreview] = useState('')
-  const [existingImage, setExistingImage] = useState('')
+  // Empty legacy local paths are retained unless the user explicitly clears them.
   const [deleteImage, setDeleteImage] = useState(false)
 
   // CSV Upload state
@@ -198,11 +197,9 @@ function Products() {
         cost_price: product.cost_price,
         selling_price: product.selling_price,
         stock_quantity: product.stock_quantity,
-        expiry_date: product.expiry_date || ''
+        expiry_date: product.expiry_date || '',
+        image_url: getExternalImageUrl(product.image_url) ? product.image_url : ''
       })
-      setExistingImage(product.image_url || '')
-      setImagePreview('')
-      setImageFile(null)
       setDeleteImage(false)
     } else {
       setEditingProduct(null)
@@ -215,11 +212,9 @@ function Products() {
         cost_price: '',
         selling_price: '',
         stock_quantity: '',
-        expiry_date: ''
+        expiry_date: '',
+        image_url: ''
       })
-      setExistingImage('')
-      setImagePreview('')
-      setImageFile(null)
       setDeleteImage(false)
     }
     setShowModal(true)
@@ -227,42 +222,16 @@ function Products() {
 
   const handleFormChange = (e) => {
     const { name, value } = e.target
+    if (name === 'image_url') setDeleteImage(false)
     setFormData(prev => ({
       ...prev,
       [name]: value
     }))
   }
 
-  const handleImageChange = (e) => {
-    const file = e.target.files[0]
-    if (file) {
-      if (!file.type.startsWith('image/')) {
-        toast.error('Please select a valid image file')
-        return
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error('Image size must be less than 5MB')
-        return
-      }
-      setImageFile(file)
-      setDeleteImage(false)
-
-      // Create preview
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        setImagePreview(reader.result)
-      }
-      reader.readAsDataURL(file)
-    }
-  }
-
   const handleRemoveImage = () => {
-    setImageFile(null)
-    setImagePreview('')
     setDeleteImage(true)
-    if (editingProduct?.image_url) {
-      setExistingImage(editingProduct.image_url)
-    }
+    setFormData(prev => ({ ...prev, image_url: '' }))
   }
 
   const handleSaveProduct = async () => {
@@ -272,23 +241,18 @@ function Products() {
         toast.error('Please fill all required fields')
         return
       }
+      const imageUrl = formData.image_url.trim()
+      if (imageUrl && !getExternalImageUrl(imageUrl)) {
+        toast.error('Enter a valid HTTP or HTTPS image URL')
+        return
+      }
 
       setLoading(true)
 
-      // Prepare data with image if exists
-      const submitData = new FormData()
-      Object.keys(formData).forEach(key => {
-        if (formData[key] !== undefined && formData[key] !== null && (key === 'description' || formData[key] !== '')) {
-          submitData.append(key, formData[key])
-        }
-      })
-
-      if (imageFile) {
-        submitData.append('image', imageFile)
-      }
-
-      if (deleteImage) {
-        submitData.append('delete_existing_image', 'true')
+      const submitData = {
+        ...formData,
+        image_url: imageUrl || (editingProduct ? undefined : null),
+        delete_existing_image: deleteImage
       }
 
       if (editingProduct) {
@@ -322,11 +286,9 @@ function Products() {
       cost_price: '',
       selling_price: '',
       stock_quantity: '',
-      expiry_date: ''
+      expiry_date: '',
+      image_url: ''
     })
-    setImageFile(null)
-    setImagePreview('')
-    setExistingImage('')
     setDeleteImage(false)
   }
 
@@ -443,8 +405,8 @@ function Products() {
 
   const downloadCSVTemplate = () => {
     // Detailed template matching the data structure including SKU
-    const header = 'name,sku,category,cost_price,selling_price,stock_quantity,brand,expiry_date\n'
-    const example = 'Sample Product,SKU123,Electronics,100.00,149.99,50,Sony,\n'
+    const header = 'name,sku,category,cost_price,selling_price,stock_quantity,brand,expiry_date,image_url\n'
+    const example = 'Sample Product,SKU123,Electronics,100.00,149.99,50,Sony,,https://example.com/product-image.jpg\n'
     const csv = header + example
     const blob = new Blob([csv], { type: 'text/csv' })
     const url = window.URL.createObjectURL(blob)
@@ -485,14 +447,9 @@ function Products() {
       key: 'image_url',
       label: 'Image',
       render: (value) => {
-        const imageUrl = getAssetUrl(value)
         return (
-          <div className="w-12 h-12 bg-gray-100 rounded-lg overflow-hidden flex items-center justify-center">
-            {imageUrl ? (
-              <img src={imageUrl} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <Package className="w-6 h-6 text-gray-400" />
-            )}
+          <div className="w-12 h-12 overflow-hidden rounded-lg bg-gray-100">
+            <ProductImage src={value} alt="" className="h-full w-full object-cover" iconClassName="h-6 w-6 text-gray-400" />
           </div>
         )
       }
@@ -937,46 +894,45 @@ function Products() {
               />
             </div>
 
-            {/* Image Upload */}
+            {/* External image URL */}
             <div className="md:col-span-2">
-              <label className="label">Product Image</label>
-              <div className="border-2 border-dashed border-gray-600 rounded-lg p-4">
-                {imagePreview || existingImage ? (
-                  <div className="relative">
-                    <img
-                      src={imagePreview || getAssetUrl(existingImage)}
-                      alt="Product preview"
-                      className="max-h-48 mx-auto object-contain"
+              <label className="label" htmlFor="product-image-url">Product Image URL</label>
+              <div className="space-y-3 rounded-lg border border-gray-600 p-4">
+                <input
+                  id="product-image-url"
+                  type="url"
+                  name="image_url"
+                  className="input"
+                  placeholder="https://example.com/product-image.jpg"
+                  value={formData.image_url}
+                  onChange={handleFormChange}
+                  maxLength={500}
+                  autoComplete="url"
+                />
+                <p className="text-xs text-gray-500">
+                  Enter a public HTTP or HTTPS image URL. Images are linked externally and are not uploaded to this server.
+                </p>
+                {editingProduct?.image_url && !getExternalImageUrl(editingProduct.image_url) && (
+                  <p className="text-xs text-amber-600">
+                    This product has a legacy local image reference. It is kept as-is unless you replace or remove it.
+                  </p>
+                )}
+                {formData.image_url.trim() && (
+                  <div className="relative h-40 overflow-hidden rounded-lg bg-gray-100 dark:bg-slate-800">
+                    <ProductImage
+                      src={formData.image_url}
+                      alt="Product image preview"
+                      className="h-full w-full object-contain"
+                      fallbackClassName="flex h-full w-full items-center justify-center"
+                      iconClassName="h-10 w-10 text-gray-400"
                     />
-                    <button
-                      type="button"
-                      onClick={handleRemoveImage}
-                      className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600"
-                      title="Remove image"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-center">
-                    <Upload className="w-12 h-12 text-gray-400 mx-auto mb-2" />
-                    <p className="text-sm text-gray-400">Click to upload or drag & drop</p>
-                    <p className="text-xs text-gray-500">PNG, JPG, WebP up to 5MB</p>
                   </div>
                 )}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageChange}
-                  className="hidden"
-                  id="image-upload"
-                />
-                <label
-                  htmlFor="image-upload"
-                  className="block mt-2 text-center text-sm text-indigo-600 hover:text-indigo-700 cursor-pointer"
-                >
-                  {imagePreview || existingImage ? 'Change Image' : 'Select Image'}
-                </label>
+                {(formData.image_url || (editingProduct?.image_url && !deleteImage)) && (
+                  <button type="button" onClick={handleRemoveImage} className="text-sm text-rose-600 hover:text-rose-700">
+                    Remove image URL
+                  </button>
+                )}
               </div>
             </div>
 

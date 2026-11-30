@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Eye, FilePlus2, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Trash2, Truck, X } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
+import { TableSkeleton } from '../components/PageSkeleton'
 
 const TABS = [
   { id: 'replenishment', label: 'AI replenishment' },
@@ -643,7 +644,7 @@ function Modal({ title, children, onClose, printTarget = false }) {
 }
 
 function Loading() {
-  return <div className='flex items-center justify-center gap-2 p-12 text-sm text-slate-500'><Loader2 size={18} className='animate-spin' />Loading purchasing data…</div>
+  return <div className='px-5'><TableSkeleton rows={4} columns={4} /></div>
 }
 
 function Empty({ message }) {

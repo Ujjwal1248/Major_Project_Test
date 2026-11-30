@@ -23,8 +23,9 @@ import { ModernCard } from '../components/ModernDashboardLayout'
 import { useToast } from '../components/Toast'
 import api from '../api/axios'
 import { getShopDetails } from '../api/shopService'
-import { getAssetUrl } from '../config'
 import BarcodeScanner from '../components/BarcodeScanner'
+import { PageSkeleton } from '../components/PageSkeleton'
+import ProductImage from '../components/ProductImage'
 
 const DISCOUNT_CODES = {
   SAVE10: { type: 'percent', value: 10 },
@@ -542,17 +543,7 @@ function ModernBilling() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-96">
-        <div className="text-center">
-          <div className="relative w-20 h-20 mx-auto mb-4">
-            <div className="absolute inset-0 rounded-full border-4 border-primary-100 dark:border-primary-900/30"></div>
-            <div className="absolute inset-0 rounded-full border-4 border-primary-500 border-t-transparent animate-spin"></div>
-          </div>
-          <p className="text-gray-500 dark:text-slate-400 font-medium">Loading Point of Sale...</p>
-        </div>
-      </div>
-    )
+    return <PageSkeleton />
   }
 
   return (
@@ -698,17 +689,13 @@ function ModernBilling() {
                       >
                         {/* Product Image */}
                         <div className="w-16 h-16 bg-gradient-to-br from-gray-50 dark:from-slate-800 to-gray-100 dark:to-slate-700 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden border border-gray-200 dark:border-slate-600 group-hover:border-primary-200 dark:group-hover:border-primary-700 transition-colors">
-                          {product.image_url ? (
-                            <img
-                              src={getAssetUrl(product.image_url)}
-                              alt={product.name}
-                              className="w-full h-full object-cover"
-                              onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex' }}
-                            />
-                          ) : null}
-                          {!product.image_url && (
-                            <Package className="w-8 h-8 text-gray-400 dark:text-slate-500" />
-                          )}
+                          <ProductImage
+                            src={product.image_url}
+                            alt={product.name}
+                            className="h-full w-full object-cover"
+                            fallbackClassName="flex h-full w-full items-center justify-center"
+                            iconClassName="h-8 w-8 text-gray-400 dark:text-slate-500"
+                          />
                         </div>
 
                         {/* Product Info */}
@@ -814,11 +801,12 @@ function ModernBilling() {
                       transition={{ delay: idx * 0.05 }}
                       className="flex items-center gap-3 p-4 bg-gradient-to-r from-gray-50 dark:from-slate-800/60 to-gray-50/50 dark:to-slate-800/30 rounded-xl border border-gray-100 dark:border-slate-700 hover:border-primary-100 dark:hover:border-primary-800 transition-all group"
                     >
-                      <img
-                        src={getAssetUrl(item.image_url) || undefined}
+                      <ProductImage
+                        src={item.image_url}
                         alt={item.name}
                         className="w-12 h-12 rounded-lg object-cover bg-white dark:bg-slate-700 border border-gray-200 dark:border-slate-600"
-                        onError={(e) => e.target.style.display = 'none'}
+                        fallbackClassName="flex h-12 w-12 items-center justify-center rounded-lg border border-gray-200 bg-white dark:border-slate-600 dark:bg-slate-700"
+                        iconClassName="h-5 w-5 text-gray-400 dark:text-slate-500"
                       />
                       <div className="flex-1 min-w-0">
                         <h4 className="font-medium text-gray-900 dark:text-slate-100 text-sm truncate">{item.name}</h4>

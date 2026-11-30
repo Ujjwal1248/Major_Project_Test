@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Package, ShoppingCart, DollarSign, Filter } from 'lucide-react'
 import api from '../api/axios'
 import { Table } from '../components/Table'
+import { TableSkeleton } from '../components/PageSkeleton'
 
 const FILTER_OPTIONS = [
   { key: 'today', label: 'Today' },
@@ -149,10 +150,7 @@ function Inventory() {
         <p className='text-sm text-slate-500 mb-6'>How much each product has sold in the selected period.</p>
 
         {loading ? (
-          <div className='text-center py-10'>
-            <div className='animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-500 mx-auto'></div>
-            <p className='text-slate-500 mt-3'>Loading inventory details...</p>
-          </div>
+          <TableSkeleton rows={5} columns={4} />
         ) : (
           <Table columns={columns} data={products} />
         )}

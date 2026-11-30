@@ -1,27 +1,38 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
-import Login from './pages/Login'
-import Register from './pages/Register'
-import ModernDashboard from './pages/ModernDashboard'
-import StaffDashboard from './pages/StaffDashboard'
-import ClientDashboard from './pages/ClientDashboard'
-import ModernBilling from './pages/ModernBilling'
-import Sales from './pages/Sales'
-import PurchaseApproval from './pages/PurchaseApproval'
-import Products from './pages/Products'
-import Inventory from './pages/Inventory'
-import InventoryIntelligence from './pages/InventoryIntelligence'
-import Analytics from './pages/Analytics'
-import Reports from './pages/Reports'
-import Profile from './pages/Profile'
-import CompanyProfile from './pages/CompanyProfile'
-import CompetitivePricing from './pages/CompetitivePricing'
-import Purchasing from './pages/Purchasing'
-import BusinessAssistant from './pages/BusinessAssistant'
+import { AnimatePresence } from 'framer-motion'
 import { ModernDashboardLayout } from './components/ModernDashboardLayout'
+import { PageSkeleton } from './components/PageSkeleton'
 import { ToastContainer } from './components/Toast'
 import { getAuthToken } from './api/authStorage'
 import './App.css'
+
+const Login = lazy(() => import('./pages/Login'))
+const Register = lazy(() => import('./pages/Register'))
+const ModernDashboard = lazy(() => import('./pages/ModernDashboard'))
+const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
+const ClientDashboard = lazy(() => import('./pages/ClientDashboard'))
+const ModernBilling = lazy(() => import('./pages/ModernBilling'))
+const Sales = lazy(() => import('./pages/Sales'))
+const PurchaseApproval = lazy(() => import('./pages/PurchaseApproval'))
+const Products = lazy(() => import('./pages/Products'))
+const Inventory = lazy(() => import('./pages/Inventory'))
+const InventoryIntelligence = lazy(() => import('./pages/InventoryIntelligence'))
+const Analytics = lazy(() => import('./pages/Analytics'))
+const Reports = lazy(() => import('./pages/Reports'))
+const Profile = lazy(() => import('./pages/Profile'))
+const CompanyProfile = lazy(() => import('./pages/CompanyProfile'))
+const CompetitivePricing = lazy(() => import('./pages/CompetitivePricing'))
+const Purchasing = lazy(() => import('./pages/Purchasing'))
+const BusinessAssistant = lazy(() => import('./pages/BusinessAssistant'))
+
+function SuspendedPage({ component: Page, compact = false }) {
+  return (
+    <Suspense fallback={<PageSkeleton compact={compact} />}>
+      <Page />
+    </Suspense>
+  )
+}
 
 // Protected Route Component
 const ProtectedRoute = ({ children, allowedRoles = [] }) => {
@@ -46,17 +57,15 @@ function App() {
       <Router>
         <AnimatePresence mode="wait">
           <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
+            <Route path="/login" element={<SuspendedPage component={Login} compact />} />
+            <Route path="/register" element={<SuspendedPage component={Register} compact />} />
 
             {/* Admin Routes */}
             <Route
               path="/admin"
               element={
                 <ProtectedRoute allowedRoles={['admin']}>
-                  <ModernDashboardLayout>
-                    <ModernDashboard />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={ModernDashboard} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -66,9 +75,7 @@ function App() {
               path="/staff"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <StaffDashboard />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={StaffDashboard} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -78,9 +85,7 @@ function App() {
               path="/products"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <Products />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Products} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -88,9 +93,7 @@ function App() {
               path="/inventory"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <Inventory />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Inventory} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -98,25 +101,21 @@ function App() {
               path="/inventory-intelligence"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <InventoryIntelligence />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={InventoryIntelligence} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
-            <Route path="/competitive-pricing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><CompetitivePricing /></ModernDashboardLayout></ProtectedRoute>} />
-            <Route path="/competitive-pricing/:productId" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><CompetitivePricing /></ModernDashboardLayout></ProtectedRoute>} />
-            <Route path="/purchasing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><Purchasing /></ModernDashboardLayout></ProtectedRoute>} />
-            <Route path="/business-assistant" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><BusinessAssistant /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/competitive-pricing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={CompetitivePricing} /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/competitive-pricing/:productId" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={CompetitivePricing} /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/purchasing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={Purchasing} /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/business-assistant" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={BusinessAssistant} /></ModernDashboardLayout></ProtectedRoute>} />
 
             {/* Client Routes */}
             <Route
               path="/client"
               element={
                 <ProtectedRoute allowedRoles={['customer']}>
-                  <ModernDashboardLayout>
-                    <ClientDashboard />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={ClientDashboard} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -126,9 +125,7 @@ function App() {
               path="/billing"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <ModernBilling />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={ModernBilling} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -138,9 +135,7 @@ function App() {
               path="/purchase-requests"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <PurchaseApproval />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={PurchaseApproval} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -150,9 +145,7 @@ function App() {
               path="/sales"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <Sales />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Sales} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -162,9 +155,7 @@ function App() {
               path="/analytics"
               element={
                 <ProtectedRoute allowedRoles={['admin']}>
-                  <ModernDashboardLayout>
-                    <Analytics />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Analytics} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -174,9 +165,7 @@ function App() {
               path="/reports"
               element={
                 <ProtectedRoute allowedRoles={['admin']}>
-                  <ModernDashboardLayout>
-                    <Reports />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Reports} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -186,9 +175,7 @@ function App() {
               path="/profile"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff', 'customer']}>
-                  <ModernDashboardLayout>
-                    <Profile />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={Profile} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />
@@ -198,9 +185,7 @@ function App() {
               path="/company-profile"
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                  <ModernDashboardLayout>
-                    <CompanyProfile />
-                  </ModernDashboardLayout>
+                  <ModernDashboardLayout><SuspendedPage component={CompanyProfile} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />

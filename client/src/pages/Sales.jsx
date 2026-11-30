@@ -10,6 +10,7 @@ import { useToast } from '../components/Toast'
 import { getSales, createSale } from '../api/salesService'
 import { getProducts } from '../api/productService'
 import api from '../api/axios'
+import { TableSkeleton } from '../components/PageSkeleton'
 
 const fadeUp = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } }
 const stagger = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.06 } } }
@@ -279,12 +280,7 @@ function Sales() {
 
           {/* Table Body */}
           {loading ? (
-            <div className="flex items-center justify-center py-20">
-              <div className="flex flex-col items-center gap-3">
-                <div className="spinner w-8 h-8" />
-                <p className="text-sm text-gray-400 dark:text-slate-500">Loading sales...</p>
-              </div>
-            </div>
+            <TableSkeleton rows={6} columns={6} />
           ) : (
             <Table
               columns={salesColumns}
