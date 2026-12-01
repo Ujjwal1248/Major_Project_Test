@@ -172,7 +172,13 @@ function NotificationSettings() {
       toast.success(data.message)
       await loadSettings()
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Could not add recipient.')
+      const response = error.response
+      const message = response?.data?.message || 'Could not add recipient.'
+      const errorCode = typeof response?.data?.errorCode === 'string'
+        ? response.data.errorCode
+        : ''
+      toast.error(errorCode ? `${message} (Error code: ${errorCode})` : message)
+      if (response?.status === 502) await loadSettings()
     } finally {
       setBusyAction('')
     }
