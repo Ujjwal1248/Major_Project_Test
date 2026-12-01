@@ -350,7 +350,7 @@ test('Telegram daily digest text includes enabled stock, expiry, and purchasing 
   assert.match(text, /Estimated stock value: 10\.00/);
 });
 
-test('Telegram daily digest uses a compact interactive summary instead of 60-row spam', () => {
+test('Telegram daily digest uses a compact aligned summary instead of 60-row spam', () => {
   const oldFrontendUrl = process.env.FRONTEND_URL;
   process.env.FRONTEND_URL = 'https://orvix.example.com';
   const rendered = renderDigestTelegram({
@@ -380,14 +380,13 @@ test('Telegram daily digest uses a compact interactive summary instead of 60-row
       pendingOrders: [{ id: 5, supplier_name: 'Supplier B', status: 'pending' }]
     }
   });
-  assert.match(rendered.text, /Stockout \(1\)/);
-  assert.match(rendered.text, /Low stock \(1\)/);
+  assert.match(rendered.text, /STOCKOUT \(1\)/);
+  assert.match(rendered.text, /LOW STOCK \(1\)/);
   assert.match(rendered.text, /Out of Stock/);
   assert.match(rendered.text, /Low Stock/);
   assert.doesNotMatch(rendered.text, /Product 57/);
-  assert.match(rendered.text, /Attention needed<\/b>: 2 products/);
-  assert.equal(rendered.replyMarkup.inline_keyboard[0][0].text, '📦 Review inventory');
-  assert.match(rendered.replyMarkup.inline_keyboard[0][0].url, /\/inventory$/);
+  assert.match(rendered.text, /Attention needed: 2 products/);
+  assert.equal(rendered.replyMarkup, null);
   if (oldFrontendUrl === undefined) delete process.env.FRONTEND_URL;
   else process.env.FRONTEND_URL = oldFrontendUrl;
 });
@@ -898,6 +897,75 @@ test('Gmail SMTP retries the alternate port and returns a safe timeout code', as
     assert.deepEqual(ports, [465, 587]);
   } finally {
     nodemailer.createTransport = originalCreateTransport;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('Gmail SMTP uses Resend fallback only when explicitly configured', async () => {
+  const originalCreateTransport = nodemailer.createTransport;
+  const originalFetch = global.fetch;
+  const oldEnvironment = saveEnvironment([
+    'EMAIL_PROVIDER',
+    'EMAIL_FALLBACK_PROVIDER',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM',
+    'RESEND_API_KEY',
+    'RESEND_FROM_EMAIL'
+  ]);
+  process.env.EMAIL_PROVIDER = 'gmail';
+  delete process.env.EMAIL_FALLBACK_PROVIDER;
+  process.env.SMTP_HOST = 'smtp.gmail.com';
+  process.env.SMTP_PORT = '465';
+  process.env.SMTP_SECURE = 'true';
+  process.env.SMTP_USER = 'sender@example.com';
+  process.env.SMTP_PASS = 'test-app-password';
+  process.env.SMTP_FROM = 'sender@example.com';
+
+  nodemailer.createTransport = () => ({
+    sendMail: async () => {
+      throw Object.assign(new Error('network timeout'), { code: 'ETIMEDOUT' });
+    }
+  });
+  let resendRequests = 0;
+  global.fetch = async () => {
+    resendRequests += 1;
+    return {
+      ok: true,
+      json: async () => ({ id: 'resend-fallback-test' })
+    };
+  };
+
+  try {
+    await assert.rejects(
+      sendEmail({
+        to: 'recipient@example.com',
+        subject: 'Test',
+        text: 'Test',
+        html: '<p>Test</p>'
+      }),
+      (error) => error.code === 'ETIMEDOUT'
+    );
+    assert.equal(resendRequests, 0);
+
+    process.env.EMAIL_FALLBACK_PROVIDER = 'resend';
+    process.env.RESEND_API_KEY = 'resend-test-key';
+    process.env.RESEND_FROM_EMAIL = 'notifications@example.com';
+    const fallback = await sendEmail({
+      to: 'recipient@example.com',
+      subject: 'Test',
+      text: 'Test',
+      html: '<p>Test</p>'
+    });
+    assert.equal(fallback.provider, 'resend_fallback');
+    assert.equal(fallback.messageId, 'resend-fallback-test');
+    assert.equal(resendRequests, 1);
+  } finally {
+    nodemailer.createTransport = originalCreateTransport;
+    global.fetch = originalFetch;
     restoreEnvironment(oldEnvironment);
   }
 });

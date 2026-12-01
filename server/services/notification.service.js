@@ -26,12 +26,17 @@ const getProviderStatus = () => {
   const provider = requestedProvider || 'gmail';
   const smtpConfigured = Boolean(process.env.SMTP_USER && process.env.SMTP_PASS);
   const resendConfigured = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL);
+  const fallbackProvider = String(process.env.EMAIL_FALLBACK_PROVIDER || '').toLowerCase() === 'resend'
+    ? 'resend'
+    : null;
   const configured = provider === 'resend' ? resendConfigured
     : provider === 'gmail' ? smtpConfigured
       : false;
   return {
     provider,
     configured,
+    fallbackProvider,
+    fallbackConfigured: fallbackProvider === 'resend' ? resendConfigured : false,
     from: provider === 'resend'
       ? process.env.RESEND_FROM_EMAIL || null
       : process.env.SMTP_FROM || process.env.SMTP_USER || null,
@@ -92,6 +97,52 @@ const sendEmail = async ({ to, subject, html, text }) => {
     throw error;
   }
 
+  const sendResendFallback = async () => {
+    if (!config.fallbackConfigured) return null;
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: process.env.RESEND_FROM_EMAIL,
+          to: [to],
+          subject,
+          html,
+          text
+        }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        logger.warn('Explicit Resend fallback rejected email delivery', {
+          provider: 'resend',
+          statusCode: response.status,
+          errorCode: `RESEND_HTTP_${response.status}`
+        });
+        const error = new Error('Resend fallback rejected the email request.');
+        error.code = `RESEND_HTTP_${response.status}`;
+        throw error;
+      }
+      logger.warn('Gmail SMTP failed; explicit Resend fallback delivered the email request', {
+        provider: 'resend',
+        fallback: true
+      });
+      return { provider: 'resend_fallback', messageId: data.id || null };
+    } catch (error) {
+      if (error.name === 'TimeoutError' || error.code === 'AbortError') {
+        logger.warn('Explicit Resend fallback timed out', {
+          provider: 'resend',
+          errorCode: 'RESEND_TIMEOUT'
+        });
+        error.code = 'RESEND_TIMEOUT';
+      }
+      throw error;
+    }
+  };
+
   const port = Number(process.env.SMTP_PORT || 465);
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const secureConfigured = process.env.SMTP_SECURE
@@ -106,6 +157,7 @@ const sendEmail = async ({ to, subject, html, text }) => {
   if (alternate) attempts.push(alternate);
 
   let lastError = null;
+  let smtpErrorCodes = [];
   for (const attempt of attempts) {
     const transport = nodemailer.createTransport({
       host,
@@ -138,6 +190,7 @@ const sendEmail = async ({ to, subject, html, text }) => {
       const errorCode = String(error.code || 'SMTP_ERROR')
         .replace(/[^A-Z0-9_-]/gi, '')
         .slice(0, 80);
+      smtpErrorCodes.push(errorCode);
       logger.warn('Gmail SMTP send attempt failed', {
         provider: 'gmail',
         host,
@@ -152,6 +205,26 @@ const sendEmail = async ({ to, subject, html, text }) => {
   const errorCode = String(lastError?.code || 'SMTP_ERROR')
     .replace(/[^A-Z0-9_-]/gi, '')
     .slice(0, 80);
+  if (smtpErrorCodes.includes('ETIMEDOUT') && config.fallbackConfigured) {
+    logger.warn('Gmail SMTP timed out on every attempted port; trying explicit Resend fallback', {
+      provider: 'gmail',
+      fallbackProvider: 'resend',
+      ports: attempts.map((attempt) => attempt.port),
+      errorCodes: smtpErrorCodes
+    });
+    try {
+      return await sendResendFallback();
+    } catch (fallbackError) {
+      const fallbackCode = String(fallbackError.code || 'RESEND_ERROR')
+        .replace(/[^A-Z0-9_-]/gi, '')
+        .slice(0, 80);
+      const error = new Error(`Gmail SMTP timed out and the Resend fallback failed (${fallbackCode}).`);
+      error.code = 'SMTP_AND_FALLBACK_FAILED';
+      error.smtpErrorCode = errorCode;
+      error.fallbackErrorCode = fallbackCode;
+      throw error;
+    }
+  }
   const error = new Error('Gmail SMTP could not deliver the email.');
   error.code = errorCode;
   error.smtpHost = host;
@@ -159,7 +232,7 @@ const sendEmail = async ({ to, subject, html, text }) => {
   throw error;
 };
 
-const sendTelegramMessage = async ({ chatId, text, parseMode = null, replyMarkup }) => {
+const sendTelegramMessage = async ({ chatId, text, parseMode = null, replyMarkup = null }) => {
   const config = getProviderStatus();
   if (!config.telegramConfigured) {
     const error = new Error('Telegram Bot API is not enabled and configured.');
@@ -257,15 +330,14 @@ const notificationUrl = (event) => {
 
 const renderTelegramAlert = ({ shopName, event }) => {
   const priority = String(event.priority || 'info').toLowerCase();
-  const emoji = priority === 'critical' ? '🔴' : priority === 'warning' ? '🟠' : '🔵';
-  const actionUrl = notificationUrl(event);
   const lines = [
-    `${emoji} <b>${escapeHtml(priority.toUpperCase())} PRIORITY</b>`,
-    `<b>${escapeHtml(event.title || 'Orvix notification')}</b>`,
-    escapeHtml(event.message || ''),
+    `${shopName} — ${priority.toUpperCase()} ALERT`,
+    '',
+    `<b>${escapeHtml(event.title || 'Orvix notification')}</b>`
   ];
+  if (event.message) lines.push(escapeHtml(event.message));
   if (event.product_name) {
-    lines.push('', `📦 <b>${escapeHtml(event.product_name)}</b>${event.sku ? ` · SKU ${escapeHtml(event.sku)}` : ''}`);
+    lines.push('', `<pre>${escapeHtml(event.product_name)}${event.sku ? ` | SKU ${escapeHtml(event.sku)}` : ''}</pre>`);
   }
   if (event.stock_quantity != null) {
     lines.push(`Current stock: <b>${escapeHtml(event.stock_quantity)}</b> · Minimum: <b>${escapeHtml(event.reorder_level ?? '—')}</b>`);
@@ -276,14 +348,9 @@ const renderTelegramAlert = ({ shopName, event }) => {
   if (event.expiry_date) {
     lines.push(`Expiry: <b>${escapeHtml(event.expiry_date)}</b>${event.batch_id ? ` · Batch ${escapeHtml(event.batch_id)}` : ''}`);
   }
-  const buttons = actionUrl ? {
-    inline_keyboard: [[
-      { text: event.purchase_order_id ? '🧾 Open purchase order' : '📦 Open in Orvix', url: actionUrl }
-    ]]
-  } : null;
   return {
     text: lines.join('\n').slice(0, 4096),
-    replyMarkup: buttons
+    replyMarkup: null
   };
 };
 
@@ -354,7 +421,7 @@ const renderDigestEmail = ({ shopName, digest }) => {
 
 const renderDigestText = ({ shopName, digest }) => {
   const lines = [
-    `${shopName} — Daily stock digest`,
+    `<b>${escapeHtml(shopName)} — Daily stock digest</b>`,
     `Report date: ${digest.localDate}`
   ];
   if (digest.sections.stock) {
@@ -396,66 +463,71 @@ const renderDigestText = ({ shopName, digest }) => {
 };
 
 const renderDigestTelegram = ({ shopName, digest }) => {
-  const frontendUrl = getFrontendUrl();
   const stockItems = digest.sections.stock ? (digest.stockProducts || []) : [];
   const reorderItems = stockItems.filter((item) =>
     Number(item.reorder_quantity || 0) > 0
   );
   const zeroStockItems = reorderItems.filter((item) => Number(item.stock_quantity) <= 0);
   const lowStockItems = reorderItems.filter((item) => Number(item.stock_quantity) > 0);
+  const truncate = (value, maximum) => {
+    const text = String(value ?? '');
+    return text.length <= maximum ? text : `${text.slice(0, Math.max(1, maximum - 1))}…`;
+  };
+  const stockRows = (items) => items.slice(0, 12).map((item) => {
+    const name = truncate(item.name, 20).padEnd(20, ' ').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const sku = truncate(item.sku || '-', 12).padEnd(12, ' ').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const stock = String(item.stock_quantity).padStart(5, ' ');
+    const minimum = String(item.reorder_level).padStart(5, ' ');
+    const reorder = String(item.reorder_quantity).padStart(7, ' ');
+    return `${name} ${sku} ${stock}/${minimum} ${reorder}`;
+  });
   const lines = [
-    `<b>${escapeHtml(shopName)} — Daily stock digest</b>`,
-    `📅 <b>${escapeHtml(digest.localDate)}</b>`,
+    `${shopName} — Daily stock digest`,
+    `Report date: ${digest.localDate}`,
     '',
-    `📦 <b>Attention needed</b>: ${reorderItems.length} products`
+    `Attention needed: ${reorderItems.length} products`
   ];
 
   if (reorderItems.length) {
+    lines.push('');
+    lines.push('<pre>');
+    lines.push('PRODUCT              SKU          STOCK/MIN REORDER');
+    lines.push('-------------------- ------------ --------- -------');
     if (zeroStockItems.length) {
-      lines.push('', `🔴 <b>Stockout (${zeroStockItems.length})</b>`);
-      for (const item of zeroStockItems.slice(0, 8)) {
-        lines.push(`• ${escapeHtml(item.name)} · SKU ${escapeHtml(item.sku || '—')} · reorder <b>${item.reorder_quantity}</b>`);
-      }
-      if (zeroStockItems.length > 8) lines.push(`• +${zeroStockItems.length - 8} more stockouts`);
+      lines.push(`STOCKOUT (${zeroStockItems.length})`);
+      lines.push(...stockRows(zeroStockItems));
+      if (zeroStockItems.length > 12) lines.push(`+${zeroStockItems.length - 12} more stockouts`);
     }
     if (lowStockItems.length) {
-      lines.push('', `🟠 <b>Low stock (${lowStockItems.length})</b>`);
-      for (const item of lowStockItems.slice(0, 8)) {
-        lines.push(`• ${escapeHtml(item.name)} · <b>${item.stock_quantity}</b>/<b>${item.reorder_level}</b> min · reorder <b>${item.reorder_quantity}</b>`);
-      }
-      if (lowStockItems.length > 8) lines.push(`• +${lowStockItems.length - 8} more low-stock products`);
+      if (zeroStockItems.length) lines.push('');
+      lines.push(`LOW STOCK (${lowStockItems.length})`);
+      lines.push(...stockRows(lowStockItems));
+      if (lowStockItems.length > 12) lines.push(`+${lowStockItems.length - 12} more low-stock products`);
     }
+    lines.push('</pre>');
   } else {
-    lines.push('✅ No stock actions needed');
+    lines.push('');
+    lines.push('No stock actions needed.');
   }
 
   if (digest.sections.stock_value) {
-    lines.push('', `💰 <b>Stock value</b>: ${escapeHtml(digest.stockValue)}`);
+    lines.push('', `Stock value: ${digest.stockValue}`);
   }
   if (digest.sections.expiry) {
     const expiryCount = (digest.expiryBatches || []).length;
-    lines.push('', `⚠️ <b>Expiry risks</b>: ${expiryCount} batch${expiryCount === 1 ? '' : 'es'}`);
+    lines.push(`Expiry risks: ${expiryCount} batch${expiryCount === 1 ? '' : 'es'}`);
   }
   if (digest.sections.deliveries) {
     const overdueCount = (digest.overdueOrders || []).length;
-    lines.push(`🚚 <b>Overdue deliveries</b>: ${overdueCount}`);
+    lines.push(`Overdue deliveries: ${overdueCount}`);
   }
   if (digest.sections.purchase_orders) {
     const pendingCount = (digest.pendingOrders || []).length;
-    lines.push(`🧾 <b>Pending purchase orders</b>: ${pendingCount}`);
-  }
-
-  if (frontendUrl) {
-    lines.push('', '<b>Open Orvix to review and act.</b>');
+    lines.push(`Pending purchase orders: ${pendingCount}`);
   }
   return {
     text: lines.join('\n').slice(0, 4096),
-    replyMarkup: frontendUrl ? {
-      inline_keyboard: [
-        [{ text: '📦 Review inventory', url: `${frontendUrl}/inventory` }],
-        [{ text: '🧾 Purchase orders', url: `${frontendUrl}/purchasing` }]
-      ]
-    } : null
+    replyMarkup: null
   };
 };
 

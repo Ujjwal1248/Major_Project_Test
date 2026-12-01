@@ -100,6 +100,8 @@ const getSettings = async (req, res) => {
         email: {
           provider: provider.provider,
           configured: provider.configured,
+          fallbackProvider: provider.fallbackProvider,
+          fallbackConfigured: provider.fallbackConfigured,
           from: provider.from,
           limits: 'Provider quotas and rate limits apply; check your provider account before enabling notifications.'
         },

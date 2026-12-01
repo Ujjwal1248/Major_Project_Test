@@ -277,6 +277,11 @@ alternative provider after reviewing its limits.
 
 Resend is optional: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and
 `RESEND_FROM_EMAIL` only if you choose it and have verified its sender.
+If Gmail is intentionally blocked on Render and you want HTTPS delivery,
+you may additionally set `EMAIL_FALLBACK_PROVIDER=resend` while keeping
+`EMAIL_PROVIDER=gmail`. This fallback is disabled unless explicitly configured
+and is used only after Gmail SMTP ports 465 and 587 both fail. It is not
+automatic; review the Resend free-tier and account limits before enabling it.
 Telegram is optional and disabled by default. To enable it, create a bot with
 `@BotFather`, set `TELEGRAM_BOT_TOKEN` in the API's secret environment, set
 `TELEGRAM_ENABLED=true`, and have the receiving account send `/start` to the

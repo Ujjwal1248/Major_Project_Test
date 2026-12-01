@@ -303,6 +303,10 @@ function NotificationSettings() {
               {provider.email.configured ? `${provider.email.provider} configured` : 'Email provider not configured'}
             </span>
             {provider.email.from && <span>Sender: {provider.email.from}</span>}
+            {provider.email.fallbackProvider === 'resend'
+              && <span className={provider.email.fallbackConfigured ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}>
+                {provider.email.fallbackConfigured ? 'Resend fallback enabled after Gmail timeout' : 'Resend fallback incomplete'}
+              </span>}
             <span>{provider.email.limits}</span>
           </div>
         )}
