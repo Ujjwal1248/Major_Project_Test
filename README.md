@@ -67,30 +67,23 @@ authorization and validation.
 ### Notifications
 
 The current application data model is single-shop; notification preferences,
-recipients, and events are associated with the configured shop record and do
+and events are associated with the configured shop record and do
 not add multi-tenant isolation to inventory tables. Only admins can manage
-notification recipients and delivery settings. Admins/staff can use the
+Telegram notification settings. Admins/staff can use the
 Notification Center at `/notifications`; admins configure it at
 `/notification-settings`.
 
-Email is off until configured and enabled. Gmail SMTP with an App Password is
-the free-first option. Resend is optional. Only admin-added email addresses
-receive reports/alerts. Adding a recipient activates it immediately without
-SMTP verification; an admin must confirm the address and recipient permission.
 The default low-stock and overstock
 delivery mode is one daily digest; critical stock and supplier exceptions
-default to instant delivery. Use **Send Test Email** and **Send Daily Report
-Now** to queue manually requested messages. The API accepts a provider
-submission as `sent`; it cannot confirm inbox delivery without provider
-delivery webhooks.
-
-Optional Telegram bot notifications use the free standard Bot API and remain
-disabled until a server-side bot token and an owner-confirmed chat opt-in are
-configured. Telegram rate limits and normal internet/data charges apply.
-Orvix does not use WhatsApp Cloud API; the Notification Center's
-**Share manually** action still opens WhatsApp with a prefilled message for
-the owner to review and send. Set `NOTIFICATIONS_DEMO_MODE=true` to simulate
-notification sends without contacting any provider.
+default to instant Telegram delivery. Telegram is the only external
+notification channel. It stays disabled until the server has a bot token and
+the owner explicitly opts in to a chat. Use **Send test Telegram message** and
+**Send daily report now** to check the connection and request a report. Telegram
+digests include aligned stock/reorder rows, expiry batch details, overdue
+deliveries, pending purchase orders, and stock value. Telegram rate limits and
+normal internet/data charges apply. The Notification Center retains event
+history, acknowledgement, snooze, retry, and CSV export. Set
+`NOTIFICATIONS_DEMO_MODE=true` to simulate sends without contacting Telegram.
 
 ## Architecture
 
@@ -166,17 +159,7 @@ RAZORPAY_WEBHOOK_SECRET=your_razorpay_webhook_secret
 AI_PROVIDER=openrouter
 AI_API_KEY=your_server_side_provider_key
 AI_MODEL=google/gemma-4-31b-it:free
-FRONTEND_URL=https://your-production-frontend.example
-EMAIL_PROVIDER=gmail
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=465
-SMTP_SECURE=true
-SMTP_USER=your-gmail-address
-SMTP_PASS=your-gmail-app-password
-# Optional Resend alternative (set EMAIL_PROVIDER=resend to select it).
-RESEND_API_KEY=
-RESEND_FROM_EMAIL=
-# Optional Telegram Bot API; disabled unless explicitly enabled.
+# Optional Telegram Bot API; disabled until configured and opted in.
 TELEGRAM_ENABLED=false
 TELEGRAM_BOT_TOKEN=
 NOTIFICATIONS_DEMO_MODE=false
@@ -197,11 +180,12 @@ as successful payments. Configure the Razorpay webhook URL as
 `/api/purchase-requests/webhook` using the webhook secret and enable
 `payment.captured` and `payment.failed` events.
 
-For Gmail, enable Google 2-Step Verification and create an App Password; put
-that value in the API-only `SMTP_PASS`. Do not use the normal Gmail password.
-Provider quotas and send limits still apply. For Resend, configure the optional
-server-only key and a verified sender. Set `FRONTEND_URL` to the production
-frontend origin so email links point to the deployed app.
+To enable Telegram notifications, create a bot with `@BotFather`, store
+`TELEGRAM_BOT_TOKEN` as a server-only secret, and set `TELEGRAM_ENABLED=true`.
+Send `/start` to the bot, then use **Find my chats** on Notification Settings
+and explicitly opt in to the selected chat. Keep the token out of source code
+and frontend environment variables. Standard bot messaging has no per-message
+fee; Telegram rate limits apply.
 
 The API starts its PostgreSQL-backed notification worker by default. To run a
 dedicated worker instead, deploy `npm run notifications:worker --prefix server`
@@ -211,11 +195,12 @@ the process working directory) with access to the same database, and set
 `/health/notifications` for worker heartbeat status. The worker persists digest
 runs and delivery attempts, uses row locking to claim
 jobs, and retries transient failures with bounded exponential backoff.
-Startup applies migrations `006_notification_system.sql` and
-`007_telegram_notifications.sql` after the shop, purchasing, and
-inventory-batch schemas exist. Migration 007 removes automated WhatsApp
-settings and cancels pending WhatsApp Cloud API attempts while preserving
-historical delivery records.
+Startup applies migrations `006_notification_system.sql`,
+`007_telegram_notifications.sql`, and `009_telegram_only_notifications.sql`
+after the shop, purchasing, and inventory-batch schemas exist. Migration 009
+retires email delivery, cancels pending email attempts, redacts old recipient
+addresses, and removes email recipient settings while preserving delivery
+history. Migration 007 retires automated WhatsApp API sending.
 
 To enable Telegram, create a bot with Telegram's `@BotFather`, put its token
 in the API service's secret environment as `TELEGRAM_BOT_TOKEN`, and set

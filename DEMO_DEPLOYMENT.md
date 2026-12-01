@@ -214,15 +214,11 @@ Open the API service's **Environment** settings and add:
 | `ML_SERVICE_URL` | ML service's internal URL, if deploying ML |
 | `CORS_ORIGIN` | Add the frontend origin after Part 5 |
 | `NODE_ENV` | Initially use `development` only for the demo-account setup below |
-| `FRONTEND_URL` | Production frontend origin used by notification links |
-| `EMAIL_PROVIDER` | `gmail` for Gmail SMTP; set `resend` only when intentionally selected |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Optional Gmail SMTP; `SMTP_PASS` is a Google App Password |
 | `NOTIFICATIONS_INLINE_WORKER_ENABLED` | Defaults to `true`; set `false` only with a dedicated worker |
 | `NOTIFICATIONS_WORKER_INTERVAL_MS` | Optional polling interval; defaults to `30000` |
-| `NOTIFICATIONS_DEMO_MODE` | Set `true` to simulate sends without contacting providers |
-| `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Optional Resend provider; never required for notifications |
-| `TELEGRAM_ENABLED` | Keep `false` unless the owner explicitly enables Telegram notifications |
-| `TELEGRAM_BOT_TOKEN` | Optional server-only BotFather token; never expose it to the browser |
+| `NOTIFICATIONS_DEMO_MODE` | Set `true` to simulate sends without contacting Telegram |
+| `TELEGRAM_ENABLED` | Keep `false` until Telegram is configured and the owner opts in |
+| `TELEGRAM_BOT_TOKEN` | Server-only BotFather token; never expose it to the browser |
 
 Generate `JWT_SECRET` with `openssl rand -hex 32` on macOS/Linux or the
 PowerShell command in Part 2. Store it only in Render's API environment
@@ -258,48 +254,31 @@ Optional integrations:
   as successful.
 - Redis is optional and is not required for a basic demo.
 
-### Configure free-first notifications
+### Configure Telegram notifications
 
 The API applies the notification schema migration during startup. This
-application is single-shop: notification preferences and recipients use the
+application is single-shop: notification preferences use the
 configured shop record; inventory itself is not multi-tenant.
 
-For Gmail delivery, enable 2-Step Verification and create a Google App
-Password. Set `EMAIL_PROVIDER=gmail`, `SMTP_HOST=smtp.gmail.com`,
-`SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS` (the App
-Password), `SMTP_FROM`, and `FRONTEND_URL` in the API environment. Gmail
-quotas/rate limits apply. A provider acceptance is recorded as **sent**; it
-does not prove inbox delivery. Adding a recipient no longer sends an SMTP
-verification message, so this avoids blocking recipient setup when Render
-cannot reach Gmail SMTP. It does not repair delivery: if a test email still
-times out, resolve outbound SMTP connectivity or deliberately configure an
-alternative provider after reviewing its limits.
+Create a Telegram bot with `@BotFather`, add `TELEGRAM_BOT_TOKEN` to the API's
+server-only environment, and set `TELEGRAM_ENABLED=true`. Open the bot in
+Telegram and send `/start`; then use **Find my chats** in Notification Settings
+and explicitly opt in to the selected chat. If chat discovery is unavailable
+(for example, another consumer is polling `getUpdates` or a webhook is set),
+enter the numeric chat ID manually. Keep the bot token server-side.
 
-Resend is optional: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and
-`RESEND_FROM_EMAIL` only if you choose it and have verified its sender.
-If Gmail is intentionally blocked on Render and you want HTTPS delivery,
-you may additionally set `EMAIL_FALLBACK_PROVIDER=resend` while keeping
-`EMAIL_PROVIDER=gmail`. This fallback is disabled unless explicitly configured
-and is used only after Gmail SMTP ports 465 and 587 both fail. It is not
-automatic; review the Resend free-tier and account limits before enabling it.
-Telegram is optional and disabled by default. To enable it, create a bot with
-`@BotFather`, set `TELEGRAM_BOT_TOKEN` in the API's secret environment, set
-`TELEGRAM_ENABLED=true`, and have the receiving account send `/start` to the
-bot. Enter that account's numeric chat ID in Notification Settings and
-explicitly opt in. Standard Telegram bot messages have no per-message fee;
-Telegram rate limits and normal network/data charges apply. Keep the token
-server-side. After sending `/start`, use **Find my chats** in Notification
-Settings to discover chat IDs without exposing the token to the browser. The
-`npm run --prefix server telegram:chat-ids` command remains a local fallback.
-Orvix no longer sends through WhatsApp Cloud API; the
-manual WhatsApp action still opens a prefilled `wa.me` link for the owner to
-send.
+The standard Telegram Bot API has no per-message fee, but rate limits,
+availability, and ordinary internet/data charges apply. Delivery state
+**sent** means Telegram accepted the request; it does not mean the recipient
+read it. Set `NOTIFICATIONS_DEMO_MODE=true` to simulate all sends without
+contacting Telegram.
 
-The startup migrations apply `006_notification_system.sql` and
-`007_telegram_notifications.sql`, followed by `008_owner_added_email_recipients.sql`.
-The forward migrations remove WhatsApp Cloud API settings, cancel pending
-WhatsApp attempts while keeping historical delivery records, and activate
-existing owner-added email recipients without sending verification emails.
+The startup migrations apply `006_notification_system.sql`,
+`007_telegram_notifications.sql`, and `009_telegram_only_notifications.sql`.
+The forward migrations retire
+WhatsApp and email sending, cancel pending attempts, remove email recipient
+settings, redact historical email recipient addresses, and preserve delivery
+history for audit purposes.
 
 The API runs the persistent notification worker inline by default, supporting
 this single-service demo. If the platform offers a dedicated worker, run
@@ -308,10 +287,9 @@ this single-service demo. If the platform offers a dedicated worker, run
 against the same database and set `NOTIFICATIONS_INLINE_WORKER_ENABLED=false`
 on the API. Database claims are idempotent across worker instances. Check
 `/health/notifications` for the worker heartbeat. Notification preferences are
-admin-only; the owner can add and remove recipients without email verification,
-configure digest
-sections/timezone and alert delivery modes, run a test email, and queue a
-daily report or Telegram test.
+admin-only; the owner can configure Telegram opt-in, digest sections/timezone,
+alert delivery modes, quiet hours, reminders, daily limits, and demo mode, then
+send a Telegram test message or queue a daily report.
 
 ### First start: create the demo accounts
 

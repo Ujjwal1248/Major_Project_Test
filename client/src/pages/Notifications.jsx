@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle, Bell, Check, CheckCheck, Clock3, Download, ExternalLink,
-  Loader2, Mail, MessageCircle, PackageCheck, RefreshCw, Search, ShieldCheck
+  Loader2, MessageCircle, PackageCheck, RefreshCw, Search, ShieldCheck
 } from 'lucide-react'
 import api from '../api/axios'
 import {
@@ -259,11 +259,11 @@ function Notifications() {
                 </div>
                 {notification.deliveries?.length > 0 && (
                   <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/30">
-                    <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300"><Mail size={13} />Delivery history · “sent” means accepted by provider</p>
+                    <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300"><MessageCircle size={13} />Delivery history · “sent” means accepted, not confirmed read</p>
                     <div className="space-y-1.5">
                       {notification.deliveries.map((delivery) => (
                         <div key={delivery.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-                          <span>{delivery.channel} · {delivery.provider} · {delivery.status} · {new Date(delivery.created_at).toLocaleString()}</span>
+                          <span>{delivery.channel === 'email' ? 'Email (retired)' : delivery.channel} · {delivery.provider} · {delivery.status} · {new Date(delivery.created_at).toLocaleString()}</span>
                           {delivery.safe_error && <span className="text-rose-600 dark:text-rose-400">{delivery.safe_error}</span>}
                           {delivery.status === 'failed' && <button onClick={() => retry(delivery)} disabled={busy === `retry-${delivery.id}`} className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/30"><RefreshCw size={12} />Retry</button>}
                         </div>

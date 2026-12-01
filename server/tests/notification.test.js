@@ -1,17 +1,15 @@
 const assert = require('node:assert/strict');
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
 const test = require('node:test');
 const pool = require('../db/db');
 const notificationRoutes = require('../routes/notification.routes');
 const { createNotification } = require('../utils/notification.helper');
 const {
   acknowledge,
-  addRecipient,
   discoverTelegramChats,
   retryDelivery,
-  sendTestEmail,
+  sendDailyReportNow,
   snooze,
   updateSettings
 } = require('../controllers/notification.controller');
@@ -25,11 +23,8 @@ const {
   getProviderStatus,
   buildDailyDigest,
   listTelegramChats,
-  renderDigestEmail,
-  renderDigestText,
   renderDigestTelegram,
-  renderNotificationEmail,
-  sendEmail,
+  renderTelegramAlert,
   sendTelegramMessage
 } = require('../services/notification.service');
 
@@ -72,13 +67,30 @@ test('formats scheduled dates in the configured timezone', () => {
   );
 });
 
+test('startup applies only the current Telegram notification migrations', async () => {
+  const originalQuery = pool.query;
+  const migrations = [];
+  pool.query = async (sql) => {
+    migrations.push(sql);
+    return { rows: [] };
+  };
+  try {
+    await pool.ensureNotificationSystemTables();
+    assert.equal(migrations.length, 3);
+    assert.doesNotMatch(migrations[0], /email_enabled|notification_recipients/);
+    assert.match(migrations[2], /DROP COLUMN IF EXISTS email_enabled/);
+    assert.match(migrations[2], /recipient_address = 'removed'/);
+  } finally {
+    pool.query = originalQuery;
+  }
+});
+
 test('Telegram event alerts queue only for an explicitly opted-in chat', async () => {
   const originalQuery = pool.query;
   const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
   process.env.TELEGRAM_ENABLED = 'true';
   process.env.TELEGRAM_BOT_TOKEN = 'test-token';
   let preferences = {
-    email_enabled: false,
     telegram_enabled: true,
     telegram_chat_id: '123456789',
     telegram_opt_in_at: null,
@@ -279,34 +291,8 @@ test('daily digest reuses stock recommendations and includes expiry and purchasi
   assert.equal(statements.length, 3);
 });
 
-test('daily report template lists pending purchase orders', () => {
-  const email = renderDigestEmail({
-    shopName: 'Test Shop',
-    digest: {
-      localDate: '2026-03-10',
-      sections: {
-        stock: false,
-        expiry: false,
-        deliveries: false,
-        purchase_orders: true
-      },
-      stockProducts: [],
-      stockValue: 'Not included',
-      expiryBatches: [],
-      overdueOrders: [],
-      pendingOrders: [{
-        id: 5,
-        supplier_name: 'Supplier B',
-        status: 'pending',
-        expected_delivery_date: '2026-03-12'
-      }]
-    }
-  });
-  assert.match(email.html, /PO #5 from Supplier B — pending, expected 2026-03-12/);
-});
-
-test('Telegram daily digest text includes enabled stock, expiry, and purchasing sections', () => {
-  const text = renderDigestText({
+test('Telegram daily digest includes details for enabled stock, expiry, and purchasing sections', () => {
+  const { text } = renderDigestTelegram({
     shopName: 'Test Shop',
     digest: {
       localDate: '2026-03-10',
@@ -326,6 +312,7 @@ test('Telegram daily digest text includes enabled stock, expiry, and purchasing 
       }],
       stockValue: '10.00',
       expiryBatches: [{
+        batch_id: 17,
         product_name: 'Widget',
         quantity_remaining: 3,
         expiry_date: '2026-03-15'
@@ -343,16 +330,16 @@ test('Telegram daily digest text includes enabled stock, expiry, and purchasing 
       }]
     }
   });
-  assert.match(text, /suggested reorder 5/);
-  assert.match(text, /Expiry risks \(1 batches\)/);
-  assert.match(text, /PO #4 from Supplier A/);
-  assert.match(text, /PO #5 from Supplier B/);
-  assert.match(text, /Estimated stock value: 10\.00/);
+  assert.match(text, /STOCK\/MIN REORDER/);
+  assert.match(text, /EXPIRY RISKS \(1\)/);
+  assert.match(text, /batch 17 · 3 units · 2026-03-15/);
+  assert.match(text, /PO #4 · Supplier A · due 2026-03-09/);
+  assert.match(text, /PO #5 · Supplier B · pending · due 2026-03-12/);
+  assert.match(text, /Stock value: 10\.00/);
+  assert.doesNotMatch(text, /reply_markup/);
 });
 
 test('Telegram daily digest uses a compact aligned summary instead of 60-row spam', () => {
-  const oldFrontendUrl = process.env.FRONTEND_URL;
-  process.env.FRONTEND_URL = 'https://orvix.example.com';
   const rendered = renderDigestTelegram({
     shopName: 'Test Shop',
     digest: {
@@ -367,6 +354,7 @@ test('Telegram daily digest uses a compact aligned summary instead of 60-row spa
       stockProducts: [
         { name: 'Out of Stock', sku: 'OS-1', stock_quantity: 0, reorder_level: 10, reorder_quantity: 15 },
         { name: 'Low Stock', sku: 'LS-1', stock_quantity: 3, reorder_level: 10, reorder_quantity: 8 },
+        { name: 'Overstocked', sku: 'OS-2', stock_quantity: 80, reorder_level: 10, reorder_quantity: 0, excess_quantity: 45 },
         ...Array.from({ length: 58 }, (_, index) => ({
           name: `Product ${index}`,
           stock_quantity: 0,
@@ -385,67 +373,20 @@ test('Telegram daily digest uses a compact aligned summary instead of 60-row spa
   assert.match(rendered.text, /Out of Stock/);
   assert.match(rendered.text, /Low Stock/);
   assert.doesNotMatch(rendered.text, /Product 57/);
-  assert.match(rendered.text, /Attention needed: 2 products/);
-  assert.equal(rendered.replyMarkup, null);
-  if (oldFrontendUrl === undefined) delete process.env.FRONTEND_URL;
-  else process.env.FRONTEND_URL = oldFrontendUrl;
+  assert.match(rendered.text, /Products needing action: 3/);
+  assert.match(rendered.text, /POTENTIAL OVERSTOCK \(1\)/);
+  assert.match(rendered.text, /45 excess units/);
+  assert.match(rendered.text, /EXPIRY RISKS \(1\)/);
+  assert.match(rendered.text, /OVERDUE DELIVERIES \(1\)/);
+  assert.match(rendered.text, /PENDING PURCHASE ORDERS \(1\)/);
+  assert.doesNotMatch(rendered.text, /reply_markup/);
 });
 
-test('adding an email recipient activates it immediately without provider credentials', async () => {
+test('instant event delivery queues only to the opted-in Telegram chat', async () => {
   const originalQuery = pool.query;
-  const oldEnvironment = saveEnvironment(['EMAIL_PROVIDER', 'SMTP_USER', 'SMTP_PASS']);
-  process.env.EMAIL_PROVIDER = 'gmail';
-  delete process.env.SMTP_USER;
-  delete process.env.SMTP_PASS;
-
-  let inserted;
-  let duplicateActive = false;
-  pool.query = async (sql, values = []) => {
-    if (sql.includes('SELECT id, name FROM shop_details')) {
-      return { rows: [{ id: 7, name: 'Test Shop' }] };
-    }
-    if (sql.includes('INSERT INTO notification_recipients')) {
-      assert.match(sql, /VALUES \(\$1, \$2, TRUE, CURRENT_TIMESTAMP, \$3\)/);
-      if (duplicateActive) return { rows: [] };
-      inserted = {
-        id: 19,
-        shop_id: values[0],
-        email: values[1],
-        added_by: values[2],
-        is_verified: true
-      };
-      return { rows: [inserted] };
-    }
-    throw new Error(`Unexpected query: ${sql}`);
-  };
-
-  try {
-    const response = await invoke(addRecipient, {
-      body: { email: ' Owner@Example.com ' },
-      user: { id: 3 }
-    });
-    assert.equal(response.statusCode, 201);
-    assert.equal(inserted.email, 'owner@example.com');
-    assert.equal(inserted.is_verified, true);
-    assert.equal(inserted.added_by, 3);
-    assert.equal(response.body.is_verified, true);
-    assert.equal('verification_code' in response.body, false);
-
-    duplicateActive = true;
-    const duplicate = await invoke(addRecipient, {
-      body: { email: 'owner@example.com' },
-      user: { id: 3 }
-    });
-    assert.equal(duplicate.statusCode, 409);
-    assert.match(duplicate.body.message, /already active/i);
-  } finally {
-    pool.query = originalQuery;
-    restoreEnvironment(oldEnvironment);
-  }
-});
-
-test('instant event delivery queues only active recipients', async () => {
-  const originalQuery = pool.query;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'telegram-test-token';
   const insertedAttempts = [];
   const event = {
     id: 41,
@@ -454,8 +395,9 @@ test('instant event delivery queues only active recipients', async () => {
     snoozed_until: null
   };
   const preferences = {
-    email_enabled: true,
-    telegram_enabled: false,
+    telegram_enabled: true,
+    telegram_chat_id: '123456789',
+    telegram_opt_in_at: new Date().toISOString(),
     alert_categories: { critical_stock: true },
     delivery_modes: { critical_stock: 'instant' },
     timezone: 'UTC',
@@ -469,15 +411,6 @@ test('instant event delivery queues only active recipients', async () => {
     if (sql.includes('SELECT * FROM notification_preferences')) return { rows: [preferences] };
     if (sql.includes('SET last_notified_at')) return { rows: [{ id: event.id }] };
     if (sql.includes('COUNT(DISTINCT event_id)')) return { rows: [{ total: 0 }] };
-    if (sql.includes('FROM notification_recipients')) {
-      assert.match(sql, /is_verified = TRUE/);
-      return {
-        rows: [
-          { id: 2, email: 'verified@example.com' },
-          { id: 3, email: 'also-verified@example.com' }
-        ]
-      };
-    }
     if (sql.includes('INSERT INTO notification_delivery_attempts')) {
       insertedAttempts.push(values);
       return { rows: [] };
@@ -495,13 +428,49 @@ test('instant event delivery queues only active recipients', async () => {
       deduplicationKey: event.deduplication_key,
       productId: 8
     });
-    assert.equal(insertedAttempts.length, 2);
-    assert.deepEqual(insertedAttempts.map((attempt) => attempt[5]), [
-      'verified@example.com',
-      'also-verified@example.com'
-    ]);
+    assert.equal(insertedAttempts.length, 1);
+    assert.equal(insertedAttempts[0][3], '123456789');
   } finally {
     pool.query = originalQuery;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('manual daily reports queue only for the opted-in Telegram chat', async () => {
+  const originalQuery = pool.query;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'telegram-test-token';
+  const preferences = {
+    telegram_enabled: true,
+    telegram_chat_id: '123456789',
+    telegram_opt_in_at: new Date().toISOString(),
+    demo_mode: false,
+    timezone: 'Asia/Kolkata'
+  };
+  let inserted;
+  pool.query = async (sql, values = []) => {
+    if (sql.includes('SELECT id, name FROM shop_details')) {
+      return { rows: [{ id: 7, name: 'Test Shop' }] };
+    }
+    if (sql.includes('INSERT INTO notification_preferences')) return { rows: [] };
+    if (sql.includes('SELECT * FROM notification_preferences')) return { rows: [preferences] };
+    if (sql.includes('INSERT INTO notification_delivery_attempts')) {
+      inserted = { sql, values };
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  };
+  try {
+    const response = await invoke(sendDailyReportNow, {});
+    assert.equal(response.statusCode, 202);
+    assert.equal(response.body.queued, 1);
+    assert.match(inserted.sql, /'telegram', 'telegram_bot'/);
+    assert.equal(inserted.values[2], '123456789');
+    assert.equal(JSON.parse(inserted.values[4]).kind, 'manual_digest');
+  } finally {
+    pool.query = originalQuery;
+    restoreEnvironment(oldEnvironment);
   }
 });
 
@@ -539,6 +508,9 @@ test('legacy sales notifications also create deduplicated Notification Center ev
 
 test('active event deduplication avoids another dispatch before the reminder interval', async () => {
   const originalQuery = pool.query;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'telegram-test-token';
   const statements = [];
   pool.query = async (sql) => {
     statements.push(sql);
@@ -555,8 +527,9 @@ test('active event deduplication avoids another dispatch before the reminder int
     if (sql.includes('SELECT * FROM notification_preferences')) {
       return {
         rows: [{
-          email_enabled: true,
-          telegram_enabled: false,
+          telegram_enabled: true,
+          telegram_chat_id: '123456789',
+          telegram_opt_in_at: new Date().toISOString(),
           alert_categories: { critical_stock: true },
           delivery_modes: { critical_stock: 'instant' },
           timezone: 'UTC',
@@ -583,21 +556,14 @@ test('active event deduplication avoids another dispatch before the reminder int
     assert.equal(statements.some((sql) => sql.includes('INSERT INTO notification_delivery_attempts')), false);
   } finally {
     pool.query = originalQuery;
+    restoreEnvironment(oldEnvironment);
   }
 });
 
-test('delivery failures use bounded retries and demo mode never calls a provider', async () => {
+test('legacy email attempts are retired and demo mode never calls Telegram', async () => {
   const originalQuery = pool.query;
-  const oldEnvironment = saveEnvironment([
-    'NOTIFICATIONS_DEMO_MODE',
-    'EMAIL_PROVIDER',
-    'SMTP_USER',
-    'SMTP_PASS'
-  ]);
-  process.env.EMAIL_PROVIDER = 'gmail';
+  const oldEnvironment = saveEnvironment(['NOTIFICATIONS_DEMO_MODE']);
   delete process.env.NOTIFICATIONS_DEMO_MODE;
-  delete process.env.SMTP_USER;
-  delete process.env.SMTP_PASS;
 
   const updates = [];
   let claimCount = 0;
@@ -612,8 +578,8 @@ test('delivery failures use bounded retries and demo mode never calls a provider
               channel: 'email',
               attempt_count: 2,
               max_attempts: 5,
-              payload: { kind: 'test_email' },
-              recipient_address: 'verified@example.com'
+              payload: { kind: 'event' },
+              recipient_address: 'removed'
             }]
           }
         : { rows: [] };
@@ -630,9 +596,8 @@ test('delivery failures use bounded retries and demo mode never calls a provider
 
   try {
     await processDeliveryQueue();
-    assert.equal(updates[0][1], 'retrying');
-    assert.equal(updates[0][2], 2);
-    assert.match(updates[0][3], /^EMAIL_PROVIDER_NOT_CONFIGURED:/);
+    assert.equal(updates[0][1], 'failed');
+    assert.match(updates[0][3], /^RETIRED_DELIVERY_CHANNEL:/);
 
     const demoUpdates = [];
     claimCount = 0;
@@ -644,11 +609,11 @@ test('delivery failures use bounded retries and demo mode never calls a provider
               rows: [{
                 id: 92,
                 shop_id: 7,
-                channel: 'email',
+                channel: 'telegram',
                 attempt_count: 2,
                 max_attempts: 5,
-                payload: { kind: 'test_email' },
-                recipient_address: 'verified@example.com'
+                payload: { kind: 'test_telegram' },
+                recipient_address: '123456789'
               }]
             }
           : { rows: [] };
@@ -670,7 +635,7 @@ test('delivery failures use bounded retries and demo mode never calls a provider
   }
 });
 
-test('staff cannot change recipient settings and event actions include shop scope', async (context) => {
+test('settings remain admin-only, retired email routes are absent, and event actions include shop scope', async (context) => {
   const originalQuery = pool.query;
   const oldSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'notification-test-secret';
@@ -703,6 +668,21 @@ test('staff cannot change recipient settings and event actions include shop scop
     assert.equal(denied.status, 403);
 
     const adminToken = jwt.sign({ id: 3, role: 'admin' }, process.env.JWT_SECRET);
+    const retiredEmail = await fetch(`http://127.0.0.1:${server.address().port}/api/notifications/test-email`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(retiredEmail.status, 404);
+    const retiredRecipients = await fetch(`http://127.0.0.1:${server.address().port}/api/notifications/recipients`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email: 'owner@example.com' })
+    });
+    assert.equal(retiredRecipients.status, 404);
+
     const action = await fetch(`http://127.0.0.1:${server.address().port}/api/notifications/30/read`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${adminToken}` }
@@ -781,14 +761,23 @@ test('Telegram opt-out clears consent and disables automated sending', async () 
       user: { id: 3 }
     });
     assert.equal(response.statusCode, 200);
-    assert.equal(updateValues[1], false);
-    assert.equal(updateValues[15], null);
+    assert.equal(updateValues[0], false);
+    assert.equal(updateValues[14], null);
   } finally {
     pool.query = originalQuery;
   }
 });
 
-test('retired WhatsApp delivery attempts cannot be retried as another channel', async () => {
+test('email settings cannot be re-enabled through the legacy API payload', async () => {
+  const response = await invoke(updateSettings, {
+    body: { email_enabled: true },
+    user: { id: 3 }
+  });
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body.message, /Email notifications are no longer supported/);
+});
+
+test('only Telegram delivery attempts can be retried', async () => {
   const originalQuery = pool.query;
   let observedQuery;
   pool.query = async (sql) => {
@@ -801,40 +790,25 @@ test('retired WhatsApp delivery attempts cannot be retried as another channel', 
   try {
     const response = await invoke(retryDelivery, { params: { id: '52' } });
     assert.equal(response.statusCode, 404);
-    assert.match(observedQuery, /d\.channel IN \('email', 'telegram'\)/);
+    assert.match(observedQuery, /d\.channel = 'telegram'/);
   } finally {
     pool.query = originalQuery;
   }
 });
 
-test('provider status is free-first and email templates escape user data and use the configured origin', () => {
+test('Telegram provider status and alert formatting are safe', () => {
   const oldEnvironment = saveEnvironment([
-    'EMAIL_PROVIDER',
-    'SMTP_USER',
-    'SMTP_PASS',
-    'SMTP_FROM',
-    'RESEND_API_KEY',
-    'RESEND_FROM_EMAIL',
-    'FRONTEND_URL',
     'TELEGRAM_ENABLED',
     'TELEGRAM_BOT_TOKEN'
   ]);
-  delete process.env.EMAIL_PROVIDER;
-  delete process.env.SMTP_USER;
-  delete process.env.SMTP_PASS;
-  process.env.RESEND_API_KEY = 'optional-resend-key';
-  process.env.RESEND_FROM_EMAIL = 'notifications@example.com';
-  process.env.FRONTEND_URL = 'https://shop.example/path/ignored';
+  delete process.env.TELEGRAM_ENABLED;
+  delete process.env.TELEGRAM_BOT_TOKEN;
   try {
-    assert.equal(getProviderStatus().provider, 'gmail');
-    assert.equal(getProviderStatus().configured, false);
     assert.equal(getProviderStatus().telegramConfigured, false);
     process.env.TELEGRAM_ENABLED = 'true';
     process.env.TELEGRAM_BOT_TOKEN = 'test-token';
     assert.equal(getProviderStatus().telegramConfigured, true);
-    process.env.EMAIL_PROVIDER = 'resend';
-    assert.equal(getProviderStatus().configured, true);
-    const email = renderNotificationEmail({
+    const alert = renderTelegramAlert({
       shopName: '<Shop>',
       event: {
         title: '<script>alert(1)</script>',
@@ -845,127 +819,10 @@ test('provider status is free-first and email templates escape user data and use
         sku: 'A&B'
       }
     });
-
-    assert.match(email.html, /https:\/\/shop\.example\/products\?search=/);
-    assert.doesNotMatch(email.html, /<script>/);
-    assert.match(email.html, /&lt;Widget&gt;/);
+    assert.doesNotMatch(alert.text, /<script>/);
+    assert.match(alert.text, /&lt;Widget&gt;/);
+    assert.match(alert.text, /&lt;Shop&gt;/);
   } finally {
-    restoreEnvironment(oldEnvironment);
-  }
-});
-
-test('Gmail SMTP retries the alternate port and returns a safe timeout code', async () => {
-  const originalCreateTransport = nodemailer.createTransport;
-  const oldEnvironment = saveEnvironment([
-    'EMAIL_PROVIDER',
-    'SMTP_HOST',
-    'SMTP_PORT',
-    'SMTP_SECURE',
-    'SMTP_USER',
-    'SMTP_PASS',
-    'SMTP_FROM'
-  ]);
-  process.env.EMAIL_PROVIDER = 'gmail';
-  process.env.SMTP_HOST = 'smtp.gmail.com';
-  process.env.SMTP_PORT = '465';
-  process.env.SMTP_SECURE = 'true';
-  process.env.SMTP_USER = 'sender@example.com';
-  process.env.SMTP_PASS = 'test-app-password';
-  process.env.SMTP_FROM = 'sender@example.com';
-
-  const ports = [];
-  nodemailer.createTransport = (options) => {
-    ports.push(options.port);
-    return {
-      sendMail: async () => {
-        if (options.port === 465) {
-          throw Object.assign(new Error('network timeout'), { code: 'ETIMEDOUT' });
-        }
-        return { messageId: 'gmail-test-message' };
-      }
-    };
-  };
-  try {
-    const success = await sendEmail({
-      to: 'recipient@example.com',
-      subject: 'Test',
-      text: 'Test',
-      html: '<p>Test</p>'
-    });
-    assert.equal(success.provider, 'gmail');
-    assert.equal(success.messageId, 'gmail-test-message');
-    assert.deepEqual(ports, [465, 587]);
-  } finally {
-    nodemailer.createTransport = originalCreateTransport;
-    restoreEnvironment(oldEnvironment);
-  }
-});
-
-test('Gmail SMTP uses Resend fallback only when explicitly configured', async () => {
-  const originalCreateTransport = nodemailer.createTransport;
-  const originalFetch = global.fetch;
-  const oldEnvironment = saveEnvironment([
-    'EMAIL_PROVIDER',
-    'EMAIL_FALLBACK_PROVIDER',
-    'SMTP_HOST',
-    'SMTP_PORT',
-    'SMTP_SECURE',
-    'SMTP_USER',
-    'SMTP_PASS',
-    'SMTP_FROM',
-    'RESEND_API_KEY',
-    'RESEND_FROM_EMAIL'
-  ]);
-  process.env.EMAIL_PROVIDER = 'gmail';
-  delete process.env.EMAIL_FALLBACK_PROVIDER;
-  process.env.SMTP_HOST = 'smtp.gmail.com';
-  process.env.SMTP_PORT = '465';
-  process.env.SMTP_SECURE = 'true';
-  process.env.SMTP_USER = 'sender@example.com';
-  process.env.SMTP_PASS = 'test-app-password';
-  process.env.SMTP_FROM = 'sender@example.com';
-
-  nodemailer.createTransport = () => ({
-    sendMail: async () => {
-      throw Object.assign(new Error('network timeout'), { code: 'ETIMEDOUT' });
-    }
-  });
-  let resendRequests = 0;
-  global.fetch = async () => {
-    resendRequests += 1;
-    return {
-      ok: true,
-      json: async () => ({ id: 'resend-fallback-test' })
-    };
-  };
-
-  try {
-    await assert.rejects(
-      sendEmail({
-        to: 'recipient@example.com',
-        subject: 'Test',
-        text: 'Test',
-        html: '<p>Test</p>'
-      }),
-      (error) => error.code === 'ETIMEDOUT'
-    );
-    assert.equal(resendRequests, 0);
-
-    process.env.EMAIL_FALLBACK_PROVIDER = 'resend';
-    process.env.RESEND_API_KEY = 'resend-test-key';
-    process.env.RESEND_FROM_EMAIL = 'notifications@example.com';
-    const fallback = await sendEmail({
-      to: 'recipient@example.com',
-      subject: 'Test',
-      text: 'Test',
-      html: '<p>Test</p>'
-    });
-    assert.equal(fallback.provider, 'resend_fallback');
-    assert.equal(fallback.messageId, 'resend-fallback-test');
-    assert.equal(resendRequests, 1);
-  } finally {
-    nodemailer.createTransport = originalCreateTransport;
-    global.fetch = originalFetch;
     restoreEnvironment(oldEnvironment);
   }
 });

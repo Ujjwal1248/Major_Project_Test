@@ -2,12 +2,10 @@ const pool = require('../db/db');
 const logger = require('../utils/logger');
 const {
   getProviderStatus,
-  listTelegramChats,
-  sendEmail
+  listTelegramChats
 } = require('../services/notification.service');
 const { DEFAULT_CATEGORIES, recordEvent } = require('../services/notification-worker');
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CATEGORY_KEYS = Object.keys(DEFAULT_CATEGORIES);
 const REPORT_SECTION_KEYS = ['stock', 'expiry', 'deliveries', 'purchase_orders', 'stock_value'];
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -82,29 +80,13 @@ const validateTimezone = (timezone) => {
 const getSettings = async (req, res) => {
   try {
     const shop = await getShop();
-    const [preferences, recipients] = await Promise.all([
-      getOrCreatePreferences(shop.id),
-      pool.query(
-        `SELECT id, email, is_verified, verified_at, created_at
-         FROM notification_recipients WHERE shop_id = $1 ORDER BY created_at`,
-        [shop.id]
-      )
-    ]);
+    const preferences = await getOrCreatePreferences(shop.id);
     const provider = getProviderStatus();
     return res.json({
       success: true,
       shop: { id: shop.id, name: shop.name },
       settings: preferences,
-      recipients: recipients.rows,
       providers: {
-        email: {
-          provider: provider.provider,
-          configured: provider.configured,
-          fallbackProvider: provider.fallbackProvider,
-          fallbackConfigured: provider.fallbackConfigured,
-          from: provider.from,
-          limits: 'Provider quotas and rate limits apply; check your provider account before enabling notifications.'
-        },
         telegram: {
           configured: provider.telegramConfigured,
           automatedSendingEnabled: provider.telegramConfigured
@@ -112,8 +94,7 @@ const getSettings = async (req, res) => {
             && Boolean(preferences.telegram_chat_id)
             && Boolean(preferences.telegram_opt_in_at),
           limits: 'Telegram Bot API is optional and has no per-message fee for standard bot messaging. Telegram rate limits apply.'
-        },
-        frontendUrlConfigured: provider.frontendUrlConfigured
+        }
       },
       demoModeForced: process.env.NOTIFICATIONS_DEMO_MODE === 'true'
     });
@@ -124,8 +105,14 @@ const getSettings = async (req, res) => {
 
 const updateSettings = async (req, res) => {
   const body = req.body || {};
+  if (Object.hasOwn(body, 'email_enabled')) {
+    return res.status(400).json({
+      success: false,
+      message: 'Email notifications are no longer supported. Configure Telegram delivery instead.'
+    });
+  }
   const booleanFields = [
-    'email_enabled', 'telegram_enabled', 'daily_report_enabled',
+    'telegram_enabled', 'daily_report_enabled',
     'send_when_healthy', 'demo_mode', 'telegram_opt_in'
   ];
   for (const field of booleanFields) {
@@ -269,17 +256,16 @@ const updateSettings = async (req, res) => {
       : revokeTelegramConsent ? null : existing.telegram_opt_in_at;
     const updated = await pool.query(
       `UPDATE notification_preferences SET
-         email_enabled = $1, telegram_enabled = $2, daily_report_enabled = $3,
-         daily_report_time = $4, timezone = $5, send_when_healthy = $6,
-         report_sections = $7::jsonb, alert_categories = $8::jsonb,
-         delivery_modes = $9::jsonb, category_thresholds = $10::jsonb,
-         quiet_hours_start = $11, quiet_hours_end = $12,
-         reminder_interval_hours = $13, max_notifications_per_day = $14,
-         telegram_chat_id = $15, telegram_opt_in_at = $16,
-         demo_mode = $17, updated_at = CURRENT_TIMESTAMP
-       WHERE shop_id = $18 RETURNING *`,
+         telegram_enabled = $1, daily_report_enabled = $2,
+         daily_report_time = $3, timezone = $4, send_when_healthy = $5,
+         report_sections = $6::jsonb, alert_categories = $7::jsonb,
+         delivery_modes = $8::jsonb, category_thresholds = $9::jsonb,
+         quiet_hours_start = $10, quiet_hours_end = $11,
+         reminder_interval_hours = $12, max_notifications_per_day = $13,
+         telegram_chat_id = $14, telegram_opt_in_at = $15,
+         demo_mode = $16, updated_at = CURRENT_TIMESTAMP
+       WHERE shop_id = $17 RETURNING *`,
       [
-        value('email_enabled', existing.email_enabled),
         revokeTelegramConsent ? false : value('telegram_enabled', existing.telegram_enabled),
         value('daily_report_enabled', existing.daily_report_enabled),
         value('daily_report_time', existing.daily_report_time),
@@ -305,163 +291,12 @@ const updateSettings = async (req, res) => {
   }
 };
 
-const addRecipient = async (req, res) => {
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-  if (!EMAIL_PATTERN.test(email) || email.length > 254) {
-    return res.status(400).json({ success: false, message: 'Enter a valid recipient email address.' });
-  }
-  try {
-    const shop = await getShop();
-    const inserted = await pool.query(
-      `INSERT INTO notification_recipients
-       (shop_id, email, is_verified, verified_at, added_by)
-       VALUES ($1, $2, TRUE, CURRENT_TIMESTAMP, $3)
-       ON CONFLICT (shop_id, email) DO UPDATE SET
-         is_verified = TRUE,
-         verified_at = COALESCE(notification_recipients.verified_at, CURRENT_TIMESTAMP),
-         verification_token_hash = NULL,
-         verification_expires_at = NULL,
-         verification_attempts = 0,
-         added_by = EXCLUDED.added_by
-       WHERE notification_recipients.is_verified = FALSE
-       RETURNING id, email, is_verified`,
-      [shop.id, email, req.user.id]
-    );
-    if (!inserted.rows[0]) {
-      return res.status(409).json({ success: false, message: 'That recipient address is already active.' });
-    }
-    return res.status(201).json({
-      success: true,
-      message: 'Recipient added and active. Confirm the address is correct and that the recipient agreed to receive alerts.',
-      recipientId: inserted.rows[0].id,
-      email: inserted.rows[0].email,
-      is_verified: inserted.rows[0].is_verified
-    });
-  } catch (error) {
-    if (error.code === '23505') {
-      return res.status(409).json({ success: false, message: 'That email address is already registered.' });
-    }
-    return errorResponse(res, error, 'Could not add recipient');
-  }
-};
-
 const discoverTelegramChats = async (_req, res) => {
   try {
     const chats = await listTelegramChats();
     return res.json({ success: true, chats });
   } catch (error) {
     return errorResponse(res, error, 'Could not find Telegram chats');
-  }
-};
-
-const removeRecipient = async (req, res) => {
-  const recipientId = Number(req.params.id);
-  if (!Number.isSafeInteger(recipientId) || recipientId <= 0) {
-    return res.status(400).json({ success: false, message: 'Invalid recipient ID.' });
-  }
-  try {
-    const shop = await getShop();
-    await pool.query(
-      `UPDATE notification_delivery_attempts
-       SET status = 'cancelled', safe_error = 'Recipient removed by owner',
-           updated_at = CURRENT_TIMESTAMP
-       WHERE recipient_id = $1 AND shop_id = $2
-         AND status IN ('queued', 'retrying')`,
-      [recipientId, shop.id]
-    );
-    const result = await pool.query(
-      'DELETE FROM notification_recipients WHERE id = $1 AND shop_id = $2 RETURNING id',
-      [recipientId, shop.id]
-    );
-    return result.rows.length
-      ? res.json({ success: true })
-      : res.status(404).json({ success: false, message: 'Recipient not found.' });
-  } catch (error) {
-    return errorResponse(res, error, 'Could not remove recipient');
-  }
-};
-
-const sendTestEmail = async (req, res) => {
-  try {
-    const shop = await getShop();
-    const settings = await getOrCreatePreferences(shop.id);
-    const recipients = await pool.query(
-      'SELECT id, email FROM notification_recipients WHERE shop_id = $1 AND is_verified = TRUE',
-      [shop.id]
-    );
-    if (!recipients.rows.length) {
-      return res.status(409).json({ success: false, message: 'Add at least one active email recipient first.' });
-    }
-    const provider = getProviderStatus();
-    const demo = settings.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
-    if (!provider.configured && !demo) {
-      return res.status(503).json({ success: false, message: 'Email provider is not configured.', errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED' });
-    }
-    if (!demo) {
-      const delivered = [];
-      const failed = [];
-      for (const recipient of recipients.rows) {
-        try {
-          await sendEmail({
-            to: recipient.email,
-            subject: `${shop.name} — Orvix notification test`,
-            text: 'This is a test email from your Orvix notification settings. If you received this message, email delivery is working.',
-            html: `<p>This is a test email from <strong>${String(shop.name).replace(/[<>&"]/g, '')}</strong>.</p><p>If you received this message, email delivery is working.</p>`
-          });
-          delivered.push(recipient.email);
-        } catch (error) {
-          const errorCode = String(error.code || 'EMAIL_PROVIDER_ERROR')
-            .replace(/[^A-Z0-9_-]/gi, '')
-            .slice(0, 80);
-          logger.warn('Direct notification test email failed', {
-            shopId: shop.id,
-            recipientCount: recipients.rows.length,
-            errorCode
-          });
-          failed.push({ recipient: recipient.email, errorCode });
-        }
-      }
-      if (failed.length) {
-        return res.status(502).json({
-          success: false,
-          message: failed.length === recipients.rows.length
-            ? 'Test email delivery failed.'
-            : 'Test email delivery failed for one or more recipients.',
-          errorCode: failed[0].errorCode,
-          delivered: delivered.length,
-          failed: failed.length
-        });
-      }
-      return res.json({
-        success: true,
-        sent: delivered.length,
-        simulated: false,
-        message: `Test email sent to ${delivered.length} active recipient${delivered.length === 1 ? '' : 's'}.`
-      });
-    }
-    for (const recipient of recipients.rows) {
-      await pool.query(
-        `INSERT INTO notification_delivery_attempts
-         (shop_id, recipient_id, channel, provider, status, recipient_address, subject, payload)
-         VALUES ($1, $2, 'email', $3, $4, $5, 'Orvix notification test', $6::jsonb)`,
-        [
-          shop.id,
-          recipient.id,
-          provider.provider,
-          demo ? 'simulated' : 'queued',
-          recipient.email,
-          JSON.stringify({ kind: 'test_email' })
-        ]
-      );
-    }
-    return res.status(202).json({
-      success: true,
-      queued: recipients.rows.length,
-      simulated: demo,
-      message: demo ? 'Test email simulated; no email was sent.' : 'Test email queued for active recipients.'
-    });
-  } catch (error) {
-    return errorResponse(res, error, 'Could not queue test email');
   }
 };
 
@@ -510,30 +345,17 @@ const sendDailyReportNow = async (req, res) => {
   try {
     const shop = await getShop();
     const settings = await getOrCreatePreferences(shop.id);
-    const emailRecipients = settings.email_enabled
-      ? await pool.query(
-        'SELECT id, email FROM notification_recipients WHERE shop_id = $1 AND is_verified = TRUE',
-        [shop.id]
-      )
-      : { rows: [] };
     const telegramReady = settings.telegram_enabled
       && settings.telegram_chat_id
       && settings.telegram_opt_in_at;
-    if (!emailRecipients.rows.length && !telegramReady) {
+    if (!telegramReady) {
       return res.status(409).json({
         success: false,
-        message: 'Enable a channel and configure an active email recipient or opted-in Telegram chat first.'
+        message: 'Enable Telegram and configure an opted-in chat first.'
       });
     }
     const provider = getProviderStatus();
     const demo = settings.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
-    if (emailRecipients.rows.length && !provider.configured && !demo) {
-      return res.status(503).json({
-        success: false,
-        message: 'Email provider is not configured.',
-        errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED'
-      });
-    }
     if (telegramReady && !provider.telegramConfigured && !demo) {
       return res.status(503).json({
         success: false,
@@ -547,42 +369,23 @@ const sendDailyReportNow = async (req, res) => {
       month: '2-digit',
       day: '2-digit'
     }).format(new Date());
-    for (const recipient of emailRecipients.rows) {
-      await pool.query(
-        `INSERT INTO notification_delivery_attempts
-         (shop_id, recipient_id, channel, provider, status, recipient_address, subject, payload)
-         VALUES ($1, $2, 'email', $3, $4, $5, $6, $7::jsonb)`,
-        [
-          shop.id,
-          recipient.id,
-          provider.provider,
-          demo ? 'simulated' : 'queued',
-          recipient.email,
-          `${shop.name} — Daily stock digest`,
-          JSON.stringify({ kind: 'manual_digest', local_date: localDate })
-        ]
-      );
-    }
-    if (telegramReady) {
-      await pool.query(
-        `INSERT INTO notification_delivery_attempts
-         (shop_id, channel, provider, status, recipient_address, subject, payload)
-         VALUES ($1, 'telegram', 'telegram_bot', $2, $3, $4, $5::jsonb)`,
-        [
-          shop.id,
-          demo ? 'simulated' : 'queued',
-          settings.telegram_chat_id,
-          `${shop.name} — Daily stock digest`,
-          JSON.stringify({ kind: 'manual_digest', local_date: localDate })
-        ]
-      );
-    }
-    const queued = emailRecipients.rows.length + (telegramReady ? 1 : 0);
+    await pool.query(
+      `INSERT INTO notification_delivery_attempts
+       (shop_id, channel, provider, status, recipient_address, subject, payload)
+       VALUES ($1, 'telegram', 'telegram_bot', $2, $3, $4, $5::jsonb)`,
+      [
+        shop.id,
+        demo ? 'simulated' : 'queued',
+        settings.telegram_chat_id,
+        `${shop.name} — Daily stock digest`,
+        JSON.stringify({ kind: 'manual_digest', local_date: localDate })
+      ]
+    );
     return res.status(202).json({
       success: true,
-      queued,
+      queued: 1,
       simulated: demo,
-      message: demo ? 'Daily report simulated; no message was sent.' : 'Daily report queued for configured recipients.'
+      message: demo ? 'Telegram daily report simulated; no message was sent.' : 'Daily report queued for the opted-in Telegram chat.'
     });
   } catch (error) {
     return errorResponse(res, error, 'Could not queue daily report');
@@ -787,11 +590,7 @@ const retryDelivery = async (req, res) => {
        SET status = 'queued', attempt_count = 0, next_attempt_at = CURRENT_TIMESTAMP,
            safe_error = NULL, updated_at = CURRENT_TIMESTAMP
        WHERE d.id = $1 AND d.shop_id = $2 AND d.status = 'failed'
-         AND d.channel IN ('email', 'telegram')
-         AND (d.recipient_id IS NULL OR EXISTS (
-           SELECT 1 FROM notification_recipients r
-           WHERE r.id = d.recipient_id AND r.shop_id = d.shop_id AND r.is_verified = TRUE
-         ))
+         AND d.channel = 'telegram'
        RETURNING d.id`,
       [id, shop.id]
     );
@@ -892,7 +691,6 @@ const purchaseOrderStatusChanged = async ({ orderId, oldStatus, newStatus, userI
 
 module.exports = {
   acknowledge,
-  addRecipient,
   discoverTelegramChats,
   exportCsv,
   getDeliveryHistory,
@@ -902,11 +700,9 @@ module.exports = {
   markRead,
   markRestockOrdered,
   purchaseOrderStatusChanged,
-  removeRecipient,
   resolveEvent,
   retryDelivery,
   sendDailyReportNow,
-  sendTestEmail,
   sendTestTelegram,
   snooze,
   updateSettings

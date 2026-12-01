@@ -229,7 +229,7 @@ initializers:
 | `invoices`, `invoice_items` | Header totals/payment/notes and line items; invoice items reference products and invoice headers. |
 | `loyalty_programs`, `low_stock_alerts` | Additional tables in the shop/customer SQL patch; alert routes read and acknowledge low-stock records. |
 | `notifications` | Role-scoped messages and read state; migration `001_create_notifications.sql` also defines it. |
-| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, admin-added active email recipients, owner-confirmed Telegram opt-in, quiet hours, reminders and demo mode. |
+| `notification_preferences` | Per-configured-shop Telegram opt-in, digest schedule/sections, alert settings, quiet hours, reminders and demo mode. |
 | `notification_events`, `notification_delivery_attempts` | Deduplicated alert history/action state and provider-specific queued/retrying/sent/failed/simulated delivery attempts. Provider acceptance is not confirmed delivery. |
 | `notification_digest_runs`, `notification_worker_heartbeat` | Idempotent per-shop/local-date digest scheduling and notification worker liveness. |
 | `audit_logs` | User, action, table/record, JSON snapshots and request metadata; schema is in `schema_audit.sql`. |
@@ -515,20 +515,21 @@ and [client/src/pages/BusinessAssistant.jsx](client/src/pages/BusinessAssistant.
 - The Notification Center stores shop-level events with stable deduplication
   keys, priority/status/read/acknowledgement/snooze state, search and date
   filters, safe delivery error codes, retries, history and CSV export. Admins
-  manage settings and explicitly added recipients (without email verification);
-  admin/staff use the inbox and bell.
+  manage Telegram delivery and digest settings; admin/staff use the inbox and
+  bell.
 - Daily digests use existing replenishment recommendations, sales,
   inventory-batch expiry and purchasing data. Default low-stock/overstock
   delivery is daily; critical stock and supplier exceptions can be instant.
   Schedule time/timezone, report sections, category thresholds/modes, quiet
   hours, reminder period and daily event cap are configurable.
-- Gmail SMTP with an App Password is the free-first email option; Resend is
-  optional. The optional Telegram Bot API is disabled until a server token and
-  explicit chat opt-in are configured. Standard bot messaging has no
-  per-message fee, though Telegram rate limits apply. WhatsApp Cloud API is
-  removed; the prefilled `wa.me` share action is manual. Demo mode simulates
-  provider sends. Worker queue state and bounded exponential retries persist
-  in PostgreSQL; `sent` means provider accepted the request, not delivered.
+- Telegram Bot API is the only external notification channel and remains
+  disabled until a server token and explicit chat opt-in are configured.
+  Standard bot messaging has no per-message fee, though Telegram rate limits
+  apply. The aligned daily digest includes stock/reorder data, expiry batches,
+  overdue deliveries, pending purchase orders, and stock value. Demo mode
+  simulates provider sends. Worker queue state and bounded exponential retries
+  persist in PostgreSQL; `sent` means Telegram accepted the request, not that
+  it was read.
 - This checkout has one configured shop and no `shop_id` on inventory or user
   records. Notification settings and events are associated with the shop
   details record; this is not multi-tenant isolation.
@@ -670,9 +671,7 @@ source venv/bin/activate          # macOS/Linux
 pip install -r requirements.txt
 ```
 
-Notifications use Nodemailer for Gmail SMTP; Resend and Telegram Bot API
-requests use the server runtime's `fetch`. Gmail remains the default provider;
-Resend is selected only when `EMAIL_PROVIDER=resend` is explicitly set.
+Notifications use the Telegram Bot API through the server runtime's `fetch`.
 
 ### Configuration
 
@@ -685,11 +684,8 @@ variable **names** (not values) are:
   `APIFY_API_TOKEN`, `APIFY_ACTOR_ID`, `APIFY_ACTOR_INPUT`,
   `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and
   `AI_PROVIDER`, `AI_API_KEY`, optional `AI_MODEL`, and `CORS_ORIGIN`.
-  Notifications: `FRONTEND_URL`, `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`,
-  `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional
-  `RESEND_API_KEY`/`RESEND_FROM_EMAIL`, optional `TELEGRAM_ENABLED`,
-  `TELEGRAM_BOT_TOKEN`, `NOTIFICATIONS_DEMO_MODE`,
-  `NOTIFICATIONS_INLINE_WORKER_ENABLED`, and
+  Notifications: `TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN`,
+  `NOTIFICATIONS_DEMO_MODE`, `NOTIFICATIONS_INLINE_WORKER_ENABLED`, and
   `NOTIFICATIONS_WORKER_INTERVAL_MS`.
   After sending `/start` to the bot, run
   `npm run --prefix server telegram:chat-ids` in a local server environment
@@ -714,13 +710,14 @@ psql -h <db-host> -p <db-port> -U <db-user> -d <db-name> -f server/db/add-shop-a
 ```
 
 Apply `server/db/schema_audit.sql` if audit logs are needed. The API applies
-migrations 003–008 after the base schema exists; startup-created tables are
+migrations 003–007 and 009 after the base schema exists; startup-created tables are
 not a replacement for `schema.sql` and `add-shop-and-customers.sql`.
-Notification email requires an admin-added recipient. Recipients become
-active immediately, so admins must confirm the address and permission.
-Configure Gmail SMTP with an App Password and production `FRONTEND_URL` on the server; Resend and
-Telegram are optional. The API runs the persistent notification
-worker inline by default; a dedicated worker can run
+Telegram is the only external notification channel. Create a bot with
+`@BotFather`, store its token as the server-only `TELEGRAM_BOT_TOKEN`, set
+`TELEGRAM_ENABLED=true`, send `/start` to the bot, and select/opt in to the
+chat in Notification Settings. Standard Telegram bot messaging has no
+per-message fee, but Telegram rate limits and normal network/data charges
+apply. The API runs the persistent notification worker inline by default; a dedicated worker can run
 `npm run notifications:worker` from `server/` (or with `--prefix server` from
 the repository root) with the inline worker disabled.
 See [README.md](README.md) and [DEMO_DEPLOYMENT.md](DEMO_DEPLOYMENT.md) for
@@ -774,17 +771,16 @@ review the generated configuration before use.
 - ML: from `ml-service`, `python -m unittest test_forecasting.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
-On 2026-12-01, after the recipient and Telegram setup updates, the backend suite passed 96
-tests, client ESLint passed, and the Vite production build completed
-successfully. Notification-focused
-coverage includes immediate owner-added recipient activation,
-active-recipient-only queueing, Telegram chat discovery, opt-in and delivery
-gating, digest text, timezone conversion, deduplication, retry backoff, demo-mode behavior,
-admin-only settings, and shop-scoped actions. Inventory workflow tests mock
+On 2026-12-01, before the email service retirement, the backend suite passed
+96 tests, client ESLint passed, and the Vite production build completed
+successfully. Notification-focused coverage included Telegram chat discovery,
+opt-in and delivery gating, digest text, timezone conversion, deduplication,
+retry backoff, demo-mode behavior, admin-only settings, and shop-scoped actions.
+Inventory workflow tests mock
 database calls and do not replace PostgreSQL-backed concurrency/rollback
 tests. The ML forecast suite last passed 11 tests using `ml-service/venv`;
 system Python does not have the required `scikit-learn` dependency. No live
-PostgreSQL migration, SMTP/Resend/Telegram send, delivery webhook, browser
+PostgreSQL migration, Telegram send, delivery webhook, browser
 walkthrough, or production deployment was verified.
 
 ## 9. Current status and findings

@@ -1,7 +1,5 @@
 CREATE TABLE IF NOT EXISTS notification_preferences (
   shop_id INTEGER PRIMARY KEY REFERENCES shop_details(id) ON DELETE CASCADE,
-  email_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-  whatsapp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   daily_report_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   daily_report_time TIME NOT NULL DEFAULT '08:00',
   timezone VARCHAR(80) NOT NULL DEFAULT 'Asia/Kolkata',
@@ -28,23 +26,6 @@ ALTER TABLE notification_preferences
 ALTER TABLE notification_preferences
   ADD COLUMN IF NOT EXISTS category_thresholds JSONB NOT NULL
     DEFAULT '{"critical_stock":{"stock_at_or_below":0},"expiry":{"days":30},"overstock":{"min_excess_units":1},"overdue_delivery":{"grace_days":0},"purchase_order":{"notify_status_changes":true},"demand_spike":{"multiplier":2}}'::jsonb;
-
-CREATE TABLE IF NOT EXISTS notification_recipients (
-  id BIGSERIAL PRIMARY KEY,
-  shop_id INTEGER NOT NULL REFERENCES shop_details(id) ON DELETE CASCADE,
-  email VARCHAR(254) NOT NULL,
-  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
-  verification_token_hash VARCHAR(64),
-  verification_expires_at TIMESTAMPTZ,
-  verification_attempts INTEGER NOT NULL DEFAULT 0,
-  verified_at TIMESTAMPTZ,
-  added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (shop_id, email)
-);
-
-ALTER TABLE notification_recipients
-  ADD COLUMN IF NOT EXISTS verification_attempts INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS notification_events (
   id BIGSERIAL PRIMARY KEY,
@@ -83,7 +64,6 @@ CREATE TABLE IF NOT EXISTS notification_delivery_attempts (
   id BIGSERIAL PRIMARY KEY,
   shop_id INTEGER NOT NULL REFERENCES shop_details(id) ON DELETE CASCADE,
   event_id BIGINT REFERENCES notification_events(id) ON DELETE SET NULL,
-  recipient_id BIGINT REFERENCES notification_recipients(id) ON DELETE SET NULL,
   channel VARCHAR(20) NOT NULL CHECK (channel IN ('email', 'whatsapp')),
   provider VARCHAR(30) NOT NULL,
   status VARCHAR(20) NOT NULL DEFAULT 'queued'

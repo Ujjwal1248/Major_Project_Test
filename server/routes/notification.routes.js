@@ -8,10 +8,7 @@ router.use(verifyToken, authorizeRoles('admin', 'staff'));
 
 router.get('/settings', authorizeRoles('admin'), controller.getSettings);
 router.patch('/settings', authorizeRoles('admin'), controller.updateSettings);
-router.post('/recipients', authorizeRoles('admin'), controller.addRecipient);
-router.delete('/recipients/:id', authorizeRoles('admin'), controller.removeRecipient);
 router.get('/telegram-chats', authorizeRoles('admin'), controller.discoverTelegramChats);
-router.post('/test-email', authorizeRoles('admin'), controller.sendTestEmail);
 router.post('/test-telegram', authorizeRoles('admin'), controller.sendTestTelegram);
 router.post('/daily-report', authorizeRoles('admin'), controller.sendDailyReportNow);
 router.get('/export.csv', controller.exportCsv);
