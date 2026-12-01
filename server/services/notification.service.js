@@ -100,22 +100,28 @@ const listTelegramChats = async () => {
 const renderTelegramAlert = ({ shopName, event }) => {
   const priority = String(event.priority || 'info').toLowerCase();
   const lines = [
-    `${escapeHtml(shopName)} — ${escapeHtml(priority.toUpperCase())} ALERT`,
-    '',
+    `<b>${escapeHtml(shopName)} · ${escapeHtml(priority.toUpperCase())} ALERT</b>`,
+    '━━━━━━━━━━━━━━━━━━━━',
     `<b>${escapeHtml(event.title || 'Orvix notification')}</b>`
   ];
-  if (event.message) lines.push(escapeHtml(event.message));
+  if (event.message) lines.push('', escapeHtml(event.message));
   if (event.product_name) {
-    lines.push('', `<pre>${escapeHtml(event.product_name)}${event.sku ? ` | SKU ${escapeHtml(event.sku)}` : ''}</pre>`);
+    lines.push('', `<b>Product</b> ${escapeHtml(event.product_name)}${event.sku ? ` · SKU ${escapeHtml(event.sku)}` : ''}`);
   }
   if (event.stock_quantity != null) {
-    lines.push(`Current stock: <b>${escapeHtml(event.stock_quantity)}</b> · Minimum: <b>${escapeHtml(event.reorder_level ?? '—')}</b>`);
-  }
-  if (event.reorder_quantity != null) {
-    lines.push(`Suggested reorder: <b>${escapeHtml(event.reorder_quantity)}</b>`);
+    lines.push(
+      '',
+      '<pre>',
+      `Current stock  ${escapeHtml(event.stock_quantity)}`,
+      `Minimum stock  ${escapeHtml(event.reorder_level ?? '—')}`,
+      ...(event.reorder_quantity != null ? [`Suggested order ${escapeHtml(event.reorder_quantity)}`] : []),
+      '</pre>'
+    );
+  } else if (event.reorder_quantity != null) {
+    lines.push('', `<b>Suggested reorder</b> ${escapeHtml(event.reorder_quantity)}`);
   }
   if (event.expiry_date) {
-    lines.push(`Expiry: <b>${escapeHtml(event.expiry_date)}</b>${event.batch_id ? ` · Batch ${escapeHtml(event.batch_id)}` : ''}`);
+    lines.push(`<b>Expiry</b> ${escapeHtml(event.expiry_date)}${event.batch_id ? ` · Batch ${escapeHtml(event.batch_id)}` : ''}`);
   }
   return {
     text: lines.join('\n').slice(0, 4096)
@@ -133,15 +139,20 @@ const renderDigestTelegram = ({ shopName, digest }) => {
     Number(item.excess_quantity || 0) > 0 && Number(item.reorder_quantity || 0) <= 0
   );
   const truncate = (value, maximum) => {
-    const text = String(value ?? '');
-    return text.length <= maximum ? text : `${text.slice(0, Math.max(1, maximum - 1))}…`;
+    const text = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const characters = Array.from(text);
+    return characters.length <= maximum ? text : `${characters.slice(0, Math.max(1, maximum - 1)).join('')}…`;
+  };
+  const padCell = (value, width) => {
+    const text = truncate(value, width);
+    return text.padEnd(width, ' ');
   };
   const stockRows = (items) => items.slice(0, 12).map((item) => {
-    const name = escapeHtml(truncate(item.name, 20)).padEnd(20, ' ');
-    const sku = escapeHtml(truncate(item.sku || '-', 12)).padEnd(12, ' ');
-    const stock = String(item.stock_quantity).padStart(5, ' ');
-    const minimum = String(item.reorder_level).padStart(5, ' ');
-    const reorder = String(item.reorder_quantity).padStart(7, ' ');
+    const name = escapeHtml(padCell(item.name, 20));
+    const sku = escapeHtml(padCell(item.sku || '-', 12));
+    const stock = escapeHtml(String(item.stock_quantity).padStart(5, ' '));
+    const minimum = escapeHtml(String(item.reorder_level).padStart(5, ' '));
+    const reorder = escapeHtml(String(item.reorder_quantity).padStart(7, ' '));
     return `${name} ${sku} ${stock}/${minimum} ${reorder}`;
   });
   const lines = [
@@ -152,22 +163,26 @@ const renderDigestTelegram = ({ shopName, digest }) => {
   ];
 
   if (reorderItems.length) {
-    lines.push('');
-    lines.push('<pre>');
-    lines.push('PRODUCT              SKU          STOCK/MIN REORDER');
-    lines.push('-------------------- ------------ --------- -------');
     if (zeroStockItems.length) {
+      lines.push('');
       lines.push(`<b>STOCKOUT (${zeroStockItems.length})</b>`);
+      lines.push('<pre>');
+      lines.push('PRODUCT              SKU          STOCK/MIN REORDER');
+      lines.push('-------------------- ------------ --------- -------');
       lines.push(...stockRows(zeroStockItems));
+      lines.push('</pre>');
       if (zeroStockItems.length > 12) lines.push(`+${zeroStockItems.length - 12} more stockouts`);
     }
     if (lowStockItems.length) {
-      if (zeroStockItems.length) lines.push('');
+      lines.push('');
       lines.push(`<b>LOW STOCK (${lowStockItems.length})</b>`);
+      lines.push('<pre>');
+      lines.push('PRODUCT              SKU          STOCK/MIN REORDER');
+      lines.push('-------------------- ------------ --------- -------');
       lines.push(...stockRows(lowStockItems));
+      lines.push('</pre>');
       if (lowStockItems.length > 12) lines.push(`+${lowStockItems.length - 12} more low-stock products`);
     }
-    lines.push('</pre>');
   } else if (!overstockItems.length) {
     lines.push('');
     lines.push('No stock actions needed.');

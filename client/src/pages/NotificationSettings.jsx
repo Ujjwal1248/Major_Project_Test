@@ -375,16 +375,6 @@ function NotificationSettings() {
         </label>
       </section>
 
-      <section className={cardClass}>
-        <h2 className="font-semibold text-slate-900 dark:text-slate-100">Telegram setup and troubleshooting</h2>
-        <div className="mt-3 space-y-3 text-sm leading-6 text-slate-600 dark:text-slate-400">
-          <p><strong className="text-slate-800 dark:text-slate-200">Create the bot:</strong> message @BotFather, run /newbot, and copy its token directly to the API service’s secret environment as TELEGRAM_BOT_TOKEN. Set TELEGRAM_ENABLED=true and redeploy. Never paste the token into chat, source code, or a VITE_ variable.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Connect your chat:</strong> open the new bot and send /start, then select Find my chats here. The selected owner must confirm opt-in before delivery is enabled. If discovery is unavailable because a webhook or another getUpdates consumer is active, enter the numeric chat ID manually.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Limits and status:</strong> Telegram’s standard Bot API has no per-message fee, but applies rate limits and requires internet access. Check /health/notifications for worker health. “Sent” means Telegram accepted the message; it does not mean the recipient read it.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Demo mode:</strong> test and scheduled messages are recorded as simulated and are never sent to Telegram.</p>
-        </div>
-      </section>
-
       <div className="sticky bottom-4 flex justify-end">
         <button type="button" onClick={() => save({ telegram_opt_in: telegramOptIn })} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-primary-700 disabled:opacity-60">
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}Save notification settings

@@ -191,6 +191,8 @@ function Notifications() {
         <div className="space-y-3">
           {notifications.map((notification) => {
             const resolved = notification.status === 'resolved'
+            const telegramDeliveries = (notification.deliveries || [])
+              .filter((delivery) => delivery.channel === 'telegram')
             const isBusy = (action) => busy === `${notification.id}-${action}`
             const messageText = [
               notification.message,
@@ -205,16 +207,6 @@ function Notifications() {
               : notification.product_id
                 ? `/products?search=${encodeURIComponent(notification.product_name || notification.sku || '')}`
                 : null
-            const whatsappMessage = [
-              `${notification.priority?.toUpperCase() || 'INFO'}: ${notification.title}`,
-              notification.message,
-              notification.product_name ? `Product: ${notification.product_name}${notification.sku ? ` · SKU ${notification.sku}` : ''}` : '',
-              notification.stock_quantity != null ? `Current stock: ${notification.stock_quantity} · minimum: ${notification.reorder_level ?? '—'}` : '',
-              notification.metadata?.reorder_quantity != null ? `Suggested reorder: ${notification.metadata.reorder_quantity}` : '',
-              notification.expiry_date ? `Batch ${notification.batch_id} expiry: ${String(notification.expiry_date).slice(0, 10)}` : '',
-              `Open Orvix: ${window.location.origin}${link || '/notifications'}`
-            ].filter(Boolean).join('\n')
-            const whatsappText = encodeURIComponent(whatsappMessage)
             return (
               <article key={notification.id} className={`${cardClass} overflow-hidden ${!notification.is_read ? 'ring-1 ring-primary-200 dark:ring-primary-900' : ''}`}>
                 <div className="p-4 md:p-5">
@@ -242,7 +234,7 @@ function Notifications() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2 md:max-w-[400px] md:justify-end">
+                    <div className="flex flex-wrap gap-2 md:w-[400px] md:shrink-0 md:justify-end">
                       {!notification.is_read && <button onClick={() => applyAction(notification, 'read')} disabled={isBusy('read')} title="Mark as read" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><Check size={14} />Read</button>}
                       {!notification.acknowledged_at && !resolved && <button onClick={() => applyAction(notification, 'acknowledge')} disabled={isBusy('acknowledge')} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><ShieldCheck size={14} />Acknowledge</button>}
                       {!resolved && <button onClick={() => applyAction(notification, 'restock-ordered')} disabled={isBusy('restock-ordered')} className="inline-flex items-center gap-1 rounded-lg border border-violet-200 px-2.5 py-2 text-xs font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50 dark:border-violet-900 dark:text-violet-300 dark:hover:bg-violet-950/40"><PackageCheck size={14} />Restock ordered</button>}
@@ -253,19 +245,22 @@ function Notifications() {
                         </select>
                       )}
                       {link && <Link to={link} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 dark:border-slate-700 dark:text-primary-300 dark:hover:bg-primary-950/30"><ExternalLink size={14} />Open {notification.product_id ? 'product' : 'order'}</Link>}
-                      <a href={`https://wa.me/?text=${whatsappText}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"><MessageCircle size={14} />Share manually</a>
                     </div>
                   </div>
                 </div>
-                {notification.deliveries?.length > 0 && (
+                {telegramDeliveries.length > 0 && (
                   <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/30">
-                    <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300"><MessageCircle size={13} />Delivery history · “sent” means accepted, not confirmed read</p>
+                    <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300"><MessageCircle size={13} />Telegram delivery history · “sent” means accepted, not confirmed read</p>
                     <div className="space-y-1.5">
-                      {notification.deliveries.map((delivery) => (
-                        <div key={delivery.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-                          <span>{delivery.channel === 'email' ? 'Email (retired)' : delivery.channel} · {delivery.provider} · {delivery.status} · {new Date(delivery.created_at).toLocaleString()}</span>
-                          {delivery.safe_error && <span className="text-rose-600 dark:text-rose-400">{delivery.safe_error}</span>}
-                          {delivery.status === 'failed' && <button onClick={() => retry(delivery)} disabled={busy === `retry-${delivery.id}`} className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/30"><RefreshCw size={12} />Retry</button>}
+                      {telegramDeliveries.map((delivery) => (
+                        <div key={delivery.id} className="grid gap-2 text-xs text-slate-600 dark:text-slate-400 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-semibold text-slate-700 dark:text-slate-200">Telegram</span>
+                            <span className="rounded-full bg-slate-200/70 px-2 py-0.5 font-medium capitalize dark:bg-slate-700">{delivery.status}</span>
+                            <time dateTime={delivery.created_at}>{new Date(delivery.created_at).toLocaleString()}</time>
+                            {delivery.safe_error && <span className="basis-full break-words text-rose-600 dark:text-rose-400">{delivery.safe_error}</span>}
+                          </div>
+                          {delivery.status === 'failed' && <button onClick={() => retry(delivery)} disabled={busy === `retry-${delivery.id}`} className="inline-flex items-center gap-1 justify-self-start rounded-md border border-rose-200 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/30"><RefreshCw size={12} />Retry</button>}
                         </div>
                       ))}
                     </div>
@@ -276,7 +271,6 @@ function Notifications() {
           })}
         </div>
       )}
-      <p className="text-center text-xs text-slate-500 dark:text-slate-400">Free fallback: “Share manually” opens WhatsApp with a prefilled message. Orvix does not send a WhatsApp message from this action.</p>
     </div>
   )
 }

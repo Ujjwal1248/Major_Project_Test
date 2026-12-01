@@ -331,6 +331,7 @@ test('Telegram daily digest includes details for enabled stock, expiry, and purc
     }
   });
   assert.match(text, /STOCK\/MIN REORDER/);
+  assert.match(text, /Widget {15}W-8 {14}1\/ {4}2 {7}5/);
   assert.match(text, /EXPIRY RISKS \(1\)/);
   assert.match(text, /batch 17 · 3 units · 2026-03-15/);
   assert.match(text, /PO #4 · Supplier A · due 2026-03-09/);
