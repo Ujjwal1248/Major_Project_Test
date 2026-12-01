@@ -291,6 +291,11 @@ const ensureNotificationSystemTables = async () => {
     "utf8"
   );
   await pool.query(migration);
+  const telegramMigration = fs.readFileSync(
+    path.join(__dirname, "migrations", "007_telegram_notifications.sql"),
+    "utf8"
+  );
+  await pool.query(telegramMigration);
 };
 
 pool.ensureProductDescriptionColumn = ensureProductDescriptionColumn;

@@ -229,7 +229,7 @@ initializers:
 | `invoices`, `invoice_items` | Header totals/payment/notes and line items; invoice items reference products and invoice headers. |
 | `loyalty_programs`, `low_stock_alerts` | Additional tables in the shop/customer SQL patch; alert routes read and acknowledge low-stock records. |
 | `notifications` | Role-scoped messages and read state; migration `001_create_notifications.sql` also defines it. |
-| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, verified email recipients, owner-confirmed WhatsApp opt-in, quiet hours, reminders and demo mode. |
+| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, verified email recipients, owner-confirmed Telegram opt-in, quiet hours, reminders and demo mode. |
 | `notification_events`, `notification_delivery_attempts` | Deduplicated alert history/action state and provider-specific queued/retrying/sent/failed/simulated delivery attempts. Provider acceptance is not confirmed delivery. |
 | `notification_digest_runs`, `notification_worker_heartbeat` | Idempotent per-shop/local-date digest scheduling and notification worker liveness. |
 | `audit_logs` | User, action, table/record, JSON snapshots and request metadata; schema is in `schema_audit.sql`. |
@@ -260,8 +260,10 @@ supplier-purchasing tables are initialized; positive legacy product stock is
 backfilled into one idempotent opening batch per product.
 Startup then runs
 [006_notification_system.sql](server/db/migrations/006_notification_system.sql)
-to create the notification settings, recipient-verification, event,
-delivery-attempt, digest-run and worker-heartbeat tables. These settings are
+and [007_telegram_notifications.sql](server/db/migrations/007_telegram_notifications.sql)
+to create the notification tables, remove automated WhatsApp preferences,
+and add optional Telegram bot settings. Pending WhatsApp attempts are
+cancelled while historical records are retained. These settings are
 associated with the configured shop record; the application remains
 single-shop and inventory/products do not have `shop_id` tenancy.
 This split means a database may be only partially
@@ -291,7 +293,7 @@ payload schemas and response examples are available through Swagger at
 | `/competitive-pricing` | Search actor prices and update a product price | Staff/admin. |
 | `/occasions` | Event CRUD and occasion forecast | Admin. |
 | `/shop` | Shop details, customer CRUD/search/frequent customers/details | Shop-details GET is public; write and customer routes staff/admin. |
-| `/notifications` | Notification Center, actions, CSV and delivery history; settings, recipient verification, test and digest controls | Admin/staff use events; admins only manage settings/recipients and queue test/report emails. |
+| `/notifications` | Notification Center, actions, CSV and delivery history; settings, recipient verification, test and digest controls | Admin/staff use events; admins only manage settings/recipients and queue test/report messages. |
 | `/audit-logs` | View, summarize and clean audit records | Admin. |
 
 Additional server endpoints include `/` (health message), `/health/db`,
@@ -520,8 +522,10 @@ and [client/src/pages/BusinessAssistant.jsx](client/src/pages/BusinessAssistant.
   Schedule time/timezone, report sections, category thresholds/modes, quiet
   hours, reminder period and daily event cap are configurable.
 - Gmail SMTP with an App Password is the free-first email option; Resend is
-  optional. WhatsApp Cloud API stays disabled unless explicitly configured and
-  opted into; the prefilled `wa.me` share action is manual. Demo mode simulates
+  optional. The optional Telegram Bot API is disabled until a server token and
+  explicit chat opt-in are configured. Standard bot messaging has no
+  per-message fee, though Telegram rate limits apply. WhatsApp Cloud API is
+  removed; the prefilled `wa.me` share action is manual. Demo mode simulates
   provider sends. Worker queue state and bounded exponential retries persist
   in PostgreSQL; `sent` means provider accepted the request, not delivered.
 - This checkout has one configured shop and no `shop_id` on inventory or user
@@ -665,7 +669,7 @@ source venv/bin/activate          # macOS/Linux
 pip install -r requirements.txt
 ```
 
-Notifications use Nodemailer for Gmail SMTP; Resend and WhatsApp Cloud API
+Notifications use Nodemailer for Gmail SMTP; Resend and Telegram Bot API
 requests use the server runtime's `fetch`. Gmail remains the default provider;
 Resend is selected only when `EMAIL_PROVIDER=resend` is explicitly set.
 
@@ -682,12 +686,13 @@ variable **names** (not values) are:
   `AI_PROVIDER`, `AI_API_KEY`, optional `AI_MODEL`, and `CORS_ORIGIN`.
   Notifications: `FRONTEND_URL`, `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`,
   `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional
-  `RESEND_API_KEY`/`RESEND_FROM_EMAIL`, optional `WHATSAPP_ENABLED`,
-  `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`,
-  `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANGUAGE`,
-  `WHATSAPP_GRAPH_API_VERSION`, `NOTIFICATIONS_DEMO_MODE`,
+  `RESEND_API_KEY`/`RESEND_FROM_EMAIL`, optional `TELEGRAM_ENABLED`,
+  `TELEGRAM_BOT_TOKEN`, `NOTIFICATIONS_DEMO_MODE`,
   `NOTIFICATIONS_INLINE_WORKER_ENABLED`, and
   `NOTIFICATIONS_WORKER_INTERVAL_MS`.
+  After sending `/start` to the bot, run
+  `npm run --prefix server telegram:chat-ids` in a local server environment
+  to list chat IDs; the helper does not print message content or the token.
 - ML service: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`,
   matching `ML_API_KEY`, and `FORECAST_FULL_RETRAIN_CHANGED_FRACTION`.
 - Client: `VITE_API_URL`.
@@ -708,11 +713,11 @@ psql -h <db-host> -p <db-port> -U <db-user> -d <db-name> -f server/db/add-shop-a
 ```
 
 Apply `server/db/schema_audit.sql` if audit logs are needed. The API applies
-migrations 003–006 after the base schema exists; startup-created tables are
+migrations 003–007 after the base schema exists; startup-created tables are
 not a replacement for `schema.sql` and `add-shop-and-customers.sql`.
 Notification email requires a verified recipient. Configure Gmail SMTP with
 an App Password and production `FRONTEND_URL` on the server; Resend and
-WhatsApp Cloud API are optional. The API runs the persistent notification
+Telegram are optional. The API runs the persistent notification
 worker inline by default; a dedicated worker can run
 `npm run notifications:worker` from `server/` (or with `--prefix server` from
 the repository root) with the inline worker disabled.
@@ -767,16 +772,18 @@ review the generated configuration before use.
 - ML: from `ml-service`, `python -m unittest test_forecasting.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
-On 2026-12-01, the backend suite passed 90 tests, client ESLint passed, and the
-Vite production build completed successfully. Notification-focused coverage
-includes recipient verification in simulated mode, verified-recipient-only
-queueing, timezone conversion, deduplication, retry backoff, no-provider demo
-behavior, admin-only settings, and shop-scoped actions. Inventory workflow
-tests mock database calls and do not replace PostgreSQL-backed
-concurrency/rollback tests. The ML forecast suite last passed 11 tests using
-`ml-service/venv`; system Python does not have the required `scikit-learn`
-dependency. No live PostgreSQL migration, SMTP/Resend/WhatsApp send, delivery
-webhook, browser walkthrough, or production deployment was verified.
+On 2026-12-01, after the Telegram replacement, the backend suite passed 95
+tests, client ESLint passed, and the Vite production build completed
+successfully. Notification-focused
+coverage includes recipient verification in simulated mode,
+verified-recipient-only queueing, Telegram opt-in and delivery gating, digest
+text, timezone conversion, deduplication, retry backoff, demo-mode behavior,
+admin-only settings, and shop-scoped actions. Inventory workflow tests mock
+database calls and do not replace PostgreSQL-backed concurrency/rollback
+tests. The ML forecast suite last passed 11 tests using `ml-service/venv`;
+system Python does not have the required `scikit-learn` dependency. No live
+PostgreSQL migration, SMTP/Resend/Telegram send, delivery webhook, browser
+walkthrough, or production deployment was verified.
 
 ## 9. Current status and findings
 

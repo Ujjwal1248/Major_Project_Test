@@ -221,8 +221,8 @@ Open the API service's **Environment** settings and add:
 | `NOTIFICATIONS_WORKER_INTERVAL_MS` | Optional polling interval; defaults to `30000` |
 | `NOTIFICATIONS_DEMO_MODE` | Set `true` to simulate sends without contacting providers |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Optional Resend provider; never required for notifications |
-| `WHATSAPP_ENABLED` | Keep `false` unless intentionally configuring the Cloud API |
-| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_TEMPLATE_NAME` | Optional server-only settings; WhatsApp messages may incur Meta charges |
+| `TELEGRAM_ENABLED` | Keep `false` unless the owner explicitly enables Telegram notifications |
+| `TELEGRAM_BOT_TOKEN` | Optional server-only BotFather token; never expose it to the browser |
 
 Generate `JWT_SECRET` with `openssl rand -hex 32` on macOS/Linux or the
 PowerShell command in Part 2. Store it only in Render's API environment
@@ -273,11 +273,22 @@ does not prove inbox delivery.
 
 Resend is optional: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and
 `RESEND_FROM_EMAIL` only if you choose it and have verified its sender.
-WhatsApp Cloud API stays off by default. It requires the explicit
-`WHATSAPP_ENABLED=true` server flag, phone-number ID, access token, an
-approved nine-parameter body template, and an owner-confirmed opt-in. Meta
-pricing may apply. The free manual WhatsApp action opens a prefilled `wa.me`
-link; it does not send automatically.
+Telegram is optional and disabled by default. To enable it, create a bot with
+`@BotFather`, set `TELEGRAM_BOT_TOKEN` in the API's secret environment, set
+`TELEGRAM_ENABLED=true`, and have the receiving account send `/start` to the
+bot. Enter that account's numeric chat ID in Notification Settings and
+explicitly opt in. Standard Telegram bot messages have no per-message fee;
+Telegram rate limits and normal network/data charges apply. Keep the token
+server-side. Run `npm run --prefix server telegram:chat-ids` in a local
+terminal where the server token is configured to list pending chat IDs; the
+helper prints IDs only. Orvix no longer sends through WhatsApp Cloud API; the
+manual WhatsApp action still opens a prefilled `wa.me` link for the owner to
+send.
+
+The startup migrations apply `006_notification_system.sql` and
+`007_telegram_notifications.sql`. The forward migration removes WhatsApp
+Cloud API settings and cancels pending WhatsApp attempts while keeping
+historical delivery records.
 
 The API runs the persistent notification worker inline by default, supporting
 this single-service demo. If the platform offers a dedicated worker, run
@@ -288,7 +299,7 @@ on the API. Database claims are idempotent across worker instances. Check
 `/health/notifications` for the worker heartbeat. Notification preferences are
 admin-only; the owner can add and verify recipients, configure digest
 sections/timezone and alert delivery modes, run a test email, and queue a
-daily report.
+daily report or Telegram test.
 
 ### First start: create the demo accounts
 

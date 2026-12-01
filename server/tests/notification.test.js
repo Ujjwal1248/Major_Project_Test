@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const nodemailer = require('nodemailer');
 const test = require('node:test');
 const pool = require('../db/db');
 const notificationRoutes = require('../routes/notification.routes');
@@ -8,6 +9,7 @@ const { createNotification } = require('../utils/notification.helper');
 const {
   acknowledge,
   addRecipient,
+  retryDelivery,
   snooze,
   updateSettings,
   verifyRecipient
@@ -22,7 +24,9 @@ const {
   getProviderStatus,
   buildDailyDigest,
   renderDigestEmail,
-  renderNotificationEmail
+  renderDigestText,
+  renderNotificationEmail,
+  sendTelegramMessage
 } = require('../services/notification.service');
 
 const invoke = async (handler, req) => {
@@ -62,6 +66,62 @@ test('formats scheduled dates in the configured timezone', () => {
     formatLocalDateTime(new Date('2026-01-01T20:30:00.000Z'), 'Asia/Kolkata'),
     { date: '2026-01-02', time: '02:00' }
   );
+});
+
+test('Telegram event alerts queue only for an explicitly opted-in chat', async () => {
+  const originalQuery = pool.query;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+  let preferences = {
+    email_enabled: false,
+    telegram_enabled: true,
+    telegram_chat_id: '123456789',
+    telegram_opt_in_at: null,
+    alert_categories: { critical_stock: true },
+    delivery_modes: { critical_stock: 'instant' },
+    timezone: 'UTC',
+    quiet_hours_start: null,
+    quiet_hours_end: null,
+    max_notifications_per_day: 10,
+    reminder_interval_hours: 24
+  };
+  const insertedAttempts = [];
+  pool.query = async (sql, values = []) => {
+    if (sql.includes('INSERT INTO notification_events')) {
+      return { rows: [{ id: 51, category: 'critical_stock', snoozed_until: null }] };
+    }
+    if (sql.includes('SELECT * FROM notification_preferences')) return { rows: [preferences] };
+    if (sql.includes('SET last_notified_at')) return { rows: [{ id: 51 }] };
+    if (sql.includes('COUNT(DISTINCT event_id)')) return { rows: [{ total: 0 }] };
+    if (sql.includes('INSERT INTO notification_delivery_attempts')) {
+      insertedAttempts.push({ sql, values });
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  };
+  try {
+    const alert = {
+      shopId: 7,
+      category: 'critical_stock',
+      priority: 'critical',
+      title: 'Stockout',
+      message: 'Restock now.',
+      deduplicationKey: 'critical_stock:product:8',
+      productId: 8
+    };
+    await recordEvent(alert);
+    assert.equal(insertedAttempts.length, 0);
+
+    preferences = { ...preferences, telegram_opt_in_at: new Date().toISOString() };
+    await recordEvent({ ...alert, deduplicationKey: 'critical_stock:product:9' });
+    assert.equal(insertedAttempts.length, 1);
+    assert.match(insertedAttempts[0].sql, /'telegram', 'telegram_bot'/);
+    assert.equal(insertedAttempts[0].values[3], '123456789');
+  } finally {
+    pool.query = originalQuery;
+    restoreEnvironment(oldEnvironment);
+  }
 });
 
 test('quiet hours use the configured local time and disabled settings stay inactive', () => {
@@ -170,6 +230,51 @@ test('daily report template lists pending purchase orders', () => {
   assert.match(email.html, /PO #5 from Supplier B — pending, expected 2026-03-12/);
 });
 
+test('Telegram daily digest text includes enabled stock, expiry, and purchasing sections', () => {
+  const text = renderDigestText({
+    shopName: 'Test Shop',
+    digest: {
+      localDate: '2026-03-10',
+      sections: {
+        stock: true,
+        stock_value: true,
+        expiry: true,
+        deliveries: true,
+        purchase_orders: true
+      },
+      stockProducts: [{
+        name: 'Widget',
+        sku: 'W-8',
+        stock_quantity: 1,
+        reorder_level: 2,
+        reorder_quantity: 5
+      }],
+      stockValue: '10.00',
+      expiryBatches: [{
+        product_name: 'Widget',
+        quantity_remaining: 3,
+        expiry_date: '2026-03-15'
+      }],
+      overdueOrders: [{
+        id: 4,
+        supplier_name: 'Supplier A',
+        expected_delivery_date: '2026-03-09'
+      }],
+      pendingOrders: [{
+        id: 5,
+        supplier_name: 'Supplier B',
+        status: 'pending',
+        expected_delivery_date: '2026-03-12'
+      }]
+    }
+  });
+  assert.match(text, /suggested reorder 5/);
+  assert.match(text, /Expiry risks \(1 batches\)/);
+  assert.match(text, /PO #4 from Supplier A/);
+  assert.match(text, /PO #5 from Supplier B/);
+  assert.match(text, /Estimated stock value: 10\.00/);
+});
+
 test('demo recipient verification is simulated and still requires the emailed code', async () => {
   const originalQuery = pool.query;
   const originalConnect = pool.connect;
@@ -250,6 +355,56 @@ test('demo recipient verification is simulated and still requires the emailed co
   }
 });
 
+test('verification-email provider failures return a safe retry hint', async () => {
+  const originalQuery = pool.query;
+  const originalCreateTransport = nodemailer.createTransport;
+  const oldEnvironment = saveEnvironment([
+    'NOTIFICATIONS_DEMO_MODE',
+    'EMAIL_PROVIDER',
+    'SMTP_USER',
+    'SMTP_PASS'
+  ]);
+  process.env.NOTIFICATIONS_DEMO_MODE = 'false';
+  process.env.EMAIL_PROVIDER = 'gmail';
+  process.env.SMTP_USER = 'sender@example.com';
+  process.env.SMTP_PASS = 'test-app-password';
+  let recipientSaved = false;
+  pool.query = async (sql, values = []) => {
+    if (sql.includes('SELECT id, name FROM shop_details')) {
+      return { rows: [{ id: 7, name: 'Test Shop' }] };
+    }
+    if (sql.includes('INSERT INTO notification_preferences')) return { rows: [] };
+    if (sql.includes('SELECT * FROM notification_preferences')) {
+      return { rows: [{ demo_mode: false }] };
+    }
+    if (sql.includes('INSERT INTO notification_recipients')) {
+      recipientSaved = true;
+      return { rows: [{ id: 19, email: values[1] }] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  };
+  nodemailer.createTransport = () => ({
+    sendMail: async () => {
+      throw Object.assign(new Error('sensitive provider detail'), { code: 'EAUTH' });
+    }
+  });
+  try {
+    const response = await invoke(addRecipient, {
+      body: { email: 'owner@example.com' },
+      user: { id: 3 }
+    });
+    assert.equal(recipientSaved, true);
+    assert.equal(response.statusCode, 502);
+    assert.equal(response.body.errorCode, 'EAUTH');
+    assert.match(response.body.message, /recipient was saved.*retry/i);
+    assert.doesNotMatch(JSON.stringify(response.body), /sensitive provider detail|test-app-password/);
+  } finally {
+    pool.query = originalQuery;
+    nodemailer.createTransport = originalCreateTransport;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
 test('instant event delivery queues only verified recipients', async () => {
   const originalQuery = pool.query;
   const insertedAttempts = [];
@@ -261,7 +416,7 @@ test('instant event delivery queues only verified recipients', async () => {
   };
   const preferences = {
     email_enabled: true,
-    whatsapp_enabled: false,
+    telegram_enabled: false,
     alert_categories: { critical_stock: true },
     delivery_modes: { critical_stock: 'instant' },
     timezone: 'UTC',
@@ -362,7 +517,7 @@ test('active event deduplication avoids another dispatch before the reminder int
       return {
         rows: [{
           email_enabled: true,
-          whatsapp_enabled: false,
+          telegram_enabled: false,
           alert_categories: { critical_stock: true },
           delivery_modes: { critical_stock: 'instant' },
           timezone: 'UTC',
@@ -557,13 +712,12 @@ test('acknowledgement and snooze updates persist the actor and selected duration
   }
 });
 
-test('explicit WhatsApp opt-out clears consent and disables automated sending', async () => {
+test('Telegram opt-out clears consent and disables automated sending', async () => {
   const originalQuery = pool.query;
   const existing = {
-    whatsapp_enabled: true,
-    whatsapp_number: '+15551234567',
-    whatsapp_opt_in_at: new Date().toISOString(),
-    whatsapp_verified_at: new Date().toISOString(),
+    telegram_enabled: true,
+    telegram_chat_id: '123456789',
+    telegram_opt_in_at: new Date().toISOString(),
     report_sections: {},
     alert_categories: {},
     delivery_modes: {},
@@ -578,19 +732,37 @@ test('explicit WhatsApp opt-out clears consent and disables automated sending', 
     if (sql.includes('SELECT * FROM notification_preferences')) return { rows: [existing] };
     if (sql.includes('UPDATE notification_preferences SET')) {
       updateValues = values;
-      return { rows: [{ whatsapp_enabled: values[1] }] };
+      return { rows: [{ telegram_enabled: values[1] }] };
     }
     throw new Error(`Unexpected query: ${sql}`);
   };
   try {
     const response = await invoke(updateSettings, {
-      body: { whatsapp_opt_in: false },
+      body: { telegram_opt_in: false },
       user: { id: 3 }
     });
     assert.equal(response.statusCode, 200);
     assert.equal(updateValues[1], false);
     assert.equal(updateValues[15], null);
-    assert.equal(updateValues[16], null);
+  } finally {
+    pool.query = originalQuery;
+  }
+});
+
+test('retired WhatsApp delivery attempts cannot be retried as another channel', async () => {
+  const originalQuery = pool.query;
+  let observedQuery;
+  pool.query = async (sql) => {
+    if (sql.includes('SELECT id, name FROM shop_details')) {
+      return { rows: [{ id: 7, name: 'Test Shop' }] };
+    }
+    observedQuery = sql;
+    return { rows: [] };
+  };
+  try {
+    const response = await invoke(retryDelivery, { params: { id: '52' } });
+    assert.equal(response.statusCode, 404);
+    assert.match(observedQuery, /d\.channel IN \('email', 'telegram'\)/);
   } finally {
     pool.query = originalQuery;
   }
@@ -604,7 +776,9 @@ test('provider status is free-first and email templates escape user data and use
     'SMTP_FROM',
     'RESEND_API_KEY',
     'RESEND_FROM_EMAIL',
-    'FRONTEND_URL'
+    'FRONTEND_URL',
+    'TELEGRAM_ENABLED',
+    'TELEGRAM_BOT_TOKEN'
   ]);
   delete process.env.EMAIL_PROVIDER;
   delete process.env.SMTP_USER;
@@ -615,6 +789,10 @@ test('provider status is free-first and email templates escape user data and use
   try {
     assert.equal(getProviderStatus().provider, 'gmail');
     assert.equal(getProviderStatus().configured, false);
+    assert.equal(getProviderStatus().telegramConfigured, false);
+    process.env.TELEGRAM_ENABLED = 'true';
+    process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+    assert.equal(getProviderStatus().telegramConfigured, true);
     process.env.EMAIL_PROVIDER = 'resend';
     assert.equal(getProviderStatus().configured, true);
     const email = renderNotificationEmail({
@@ -628,10 +806,58 @@ test('provider status is free-first and email templates escape user data and use
         sku: 'A&B'
       }
     });
+
     assert.match(email.html, /https:\/\/shop\.example\/products\?search=/);
     assert.doesNotMatch(email.html, /<script>/);
     assert.match(email.html, /&lt;Widget&gt;/);
   } finally {
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('Telegram delivery calls the Bot API only when explicitly enabled', async () => {
+  const originalFetch = global.fetch;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  const requests = [];
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 43 } })
+    };
+  };
+  try {
+    const result = await sendTelegramMessage({ chatId: '123456789', text: 'Test alert' });
+    assert.equal(result.provider, 'telegram_bot');
+    assert.equal(result.messageId, '43');
+    assert.match(requests[0].url, /\/sendMessage$/);
+    assert.deepEqual(JSON.parse(requests[0].options.body), {
+      chat_id: '123456789',
+      text: 'Test alert',
+      disable_web_page_preview: true
+    });
+
+    process.env.TELEGRAM_ENABLED = 'false';
+    await assert.rejects(
+      sendTelegramMessage({ chatId: '123456789', text: 'Test alert' }),
+      { code: 'TELEGRAM_PROVIDER_NOT_CONFIGURED' }
+    );
+    assert.equal(requests.length, 1);
+
+    process.env.TELEGRAM_ENABLED = 'true';
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: false, error_code: 400, description: 'private provider detail' })
+    });
+    await assert.rejects(
+      sendTelegramMessage({ chatId: '123456789', text: 'Test alert' }),
+      { code: 'TELEGRAM_HTTP_400', message: 'Telegram Bot API rejected the message request.' }
+    );
+  } finally {
+    global.fetch = originalFetch;
     restoreEnvironment(oldEnvironment);
   }
 });

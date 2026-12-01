@@ -82,11 +82,12 @@ Now** to queue manually requested messages. The API accepts a provider
 submission as `sent`; it cannot confirm inbox delivery without provider
 delivery webhooks.
 
-WhatsApp Cloud API is disabled unless server-side credentials, an approved
-template, an owner-confirmed opt-in, and the settings toggle are all present.
-Meta charges may apply under current pricing. The Notification Center's
-**Share manually** action opens WhatsApp with a prefilled message and never
-sends it automatically. Set `NOTIFICATIONS_DEMO_MODE=true` to simulate
+Optional Telegram bot notifications use the free standard Bot API and remain
+disabled until a server-side bot token and an owner-confirmed chat opt-in are
+configured. Telegram rate limits and normal internet/data charges apply.
+Orvix does not use WhatsApp Cloud API; the Notification Center's
+**Share manually** action still opens WhatsApp with a prefilled message for
+the owner to review and send. Set `NOTIFICATIONS_DEMO_MODE=true` to simulate
 notification sends without contacting any provider.
 
 ## Architecture
@@ -173,13 +174,9 @@ SMTP_PASS=your-gmail-app-password
 # Optional Resend alternative (set EMAIL_PROVIDER=resend to select it).
 RESEND_API_KEY=
 RESEND_FROM_EMAIL=
-# WhatsApp Cloud API is optional and disabled by default.
-WHATSAPP_ENABLED=false
-WHATSAPP_PHONE_NUMBER_ID=
-WHATSAPP_ACCESS_TOKEN=
-WHATSAPP_TEMPLATE_NAME=
-WHATSAPP_TEMPLATE_LANGUAGE=en_US
-WHATSAPP_GRAPH_API_VERSION=v22.0
+# Optional Telegram Bot API; disabled unless explicitly enabled.
+TELEGRAM_ENABLED=false
+TELEGRAM_BOT_TOKEN=
 NOTIFICATIONS_DEMO_MODE=false
 NOTIFICATIONS_INLINE_WORKER_ENABLED=true
 NOTIFICATIONS_WORKER_INTERVAL_MS=30000
@@ -212,16 +209,24 @@ the process working directory) with access to the same database, and set
 `/health/notifications` for worker heartbeat status. The worker persists digest
 runs and delivery attempts, uses row locking to claim
 jobs, and retries transient failures with bounded exponential backoff.
-Startup applies migration `006_notification_system.sql` after the shop,
-purchasing, and inventory-batch schemas exist.
+Startup applies migrations `006_notification_system.sql` and
+`007_telegram_notifications.sql` after the shop, purchasing, and
+inventory-batch schemas exist. Migration 007 removes automated WhatsApp
+settings and cancels pending WhatsApp Cloud API attempts while preserving
+historical delivery records.
 
-WhatsApp template sends require an approved Meta template with nine body
-parameters in this order: title, priority, product/supplier, SKU, current
-stock, minimum stock, suggested reorder quantity, reason, and action URL.
-`WHATSAPP_ENABLED` must remain `false` unless the owner explicitly intends to
-use Cloud API messaging; possible charges are shown in settings. The manual
-`wa.me` fallback does not require WhatsApp API credentials and is not an
-automated send.
+To enable Telegram, create a bot with Telegram's `@BotFather`, put its token
+in the API service's secret environment as `TELEGRAM_BOT_TOKEN`, and set
+`TELEGRAM_ENABLED=true`. From the receiving Telegram account, open the bot
+and send `/start`; then enter that account's numeric chat ID in Notification
+Settings and explicitly opt in. Run
+`npm run --prefix server telegram:chat-ids` in a terminal with the token in
+the server environment to list pending chat IDs; the helper prints IDs only,
+not messages or the token. Keep the token server-side and never paste it into
+the browser. Standard bot messaging has no per-message fee, but Telegram
+rate limits and network/data charges apply. Orvix no longer sends through the
+WhatsApp Cloud API; its manual `wa.me` share does not require API credentials
+and is never an automated send.
 
 The Business Assistant is available to admin and staff users at
 `/business-assistant`. Set `AI_PROVIDER` to `openrouter`, `groq`, or `gemini`

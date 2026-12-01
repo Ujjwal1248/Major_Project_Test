@@ -7,6 +7,7 @@ export const addNotificationRecipient = (email) => api.post('/notifications/reci
 export const verifyNotificationRecipient = (id, code) => api.post(`/notifications/recipients/${id}/verify`, { code })
 export const removeNotificationRecipient = (id) => api.delete(`/notifications/recipients/${id}`)
 export const sendNotificationTestEmail = () => api.post('/notifications/test-email')
+export const sendNotificationTestTelegram = () => api.post('/notifications/test-telegram')
 export const sendDailyReportNow = () => api.post('/notifications/daily-report')
 export const updateNotification = (id, action, data = {}) => api.post(`/notifications/${id}/${action}`, data)
 export const retryNotificationDelivery = (id) => api.post(`/notifications/deliveries/${id}/retry`)

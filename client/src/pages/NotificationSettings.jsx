@@ -8,6 +8,7 @@ import {
   saveNotificationSettings,
   sendDailyReportNow,
   sendNotificationTestEmail,
+  sendNotificationTestTelegram,
   verifyNotificationRecipient
 } from '../api/notificationService'
 import { useToast } from '../components/Toast'
@@ -53,7 +54,7 @@ const defaultThresholds = {
 
 const defaultSettings = {
   email_enabled: false,
-  whatsapp_enabled: false,
+  telegram_enabled: false,
   daily_report_enabled: false,
   daily_report_time: '08:00',
   timezone: 'Asia/Kolkata',
@@ -66,7 +67,7 @@ const defaultSettings = {
   quiet_hours_end: '',
   reminder_interval_hours: 24,
   max_notifications_per_day: 10,
-  whatsapp_number: '',
+  telegram_chat_id: '',
   demo_mode: false
 }
 
@@ -82,7 +83,7 @@ function NotificationSettings() {
   const [pendingRecipient, setPendingRecipient] = useState(null)
   const [verificationCode, setVerificationCode] = useState('')
   const [busyAction, setBusyAction] = useState('')
-  const [whatsappOptIn, setWhatsappOptIn] = useState(false)
+  const [telegramOptIn, setTelegramOptIn] = useState(false)
 
   const loadSettings = async () => {
     try {
@@ -101,12 +102,12 @@ function NotificationSettings() {
           key,
           { ...value, ...(loaded.category_thresholds?.[key] || {}) }
         ])),
-        whatsapp_number: loaded.whatsapp_number || ''
+        telegram_chat_id: loaded.telegram_chat_id || ''
       })
       setRecipients(data.recipients || [])
       setProvider({ ...data.providers, demoModeForced: data.demoModeForced })
       setShopName(data.shop?.name || 'Your shop')
-      setWhatsappOptIn(Boolean(loaded.whatsapp_opt_in_at && loaded.whatsapp_verified_at))
+      setTelegramOptIn(Boolean(loaded.telegram_opt_in_at))
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not load notification settings.')
     } finally {
@@ -127,7 +128,7 @@ function NotificationSettings() {
     try {
       const payload = {
         email_enabled: settings.email_enabled,
-        whatsapp_enabled: settings.whatsapp_enabled,
+        telegram_enabled: settings.telegram_enabled,
         daily_report_enabled: settings.daily_report_enabled,
         daily_report_time: settings.daily_report_time,
         timezone: settings.timezone,
@@ -140,7 +141,8 @@ function NotificationSettings() {
         quiet_hours_end: settings.quiet_hours_end || null,
         reminder_interval_hours: Number(settings.reminder_interval_hours),
         max_notifications_per_day: Number(settings.max_notifications_per_day),
-        whatsapp_number: settings.whatsapp_number || null,
+        telegram_chat_id: settings.telegram_chat_id || null,
+        telegram_opt_in: telegramOptIn,
         demo_mode: settings.demo_mode,
         ...extra
       }
@@ -219,18 +221,18 @@ function NotificationSettings() {
     }
   }
 
-  const handleWhatsappToggle = async (enabled) => {
-    if (enabled && !provider?.whatsapp?.cloudConfigured) {
-      toast.warning('WhatsApp Cloud API is not configured on the server. Manual WhatsApp sharing remains free.')
+  const handleTelegramToggle = async (enabled) => {
+    if (enabled && !provider?.telegram?.configured && !settings.demo_mode && !provider?.demoModeForced) {
+      toast.warning('Telegram bot is not configured on the server yet.')
       return
     }
-    if (enabled && (!settings.whatsapp_number || !whatsappOptIn)) {
-      toast.warning('Add your number and confirm ownership and message opt-in first.')
+    if (enabled && (!settings.telegram_chat_id || !telegramOptIn)) {
+      toast.warning('Add your Telegram chat ID and confirm opt-in first.')
       return
     }
-    setField('whatsapp_enabled', enabled)
-    if (enabled) await save({ whatsapp_enabled: true, whatsapp_opt_in: true })
-    else await save({ whatsapp_enabled: false })
+    setField('telegram_enabled', enabled)
+    if (enabled) await save({ telegram_enabled: true, telegram_opt_in: true })
+    else await save({ telegram_enabled: false, telegram_opt_in: telegramOptIn })
   }
 
   const labelClass = 'block text-sm font-medium text-slate-700 dark:text-slate-200'
@@ -407,27 +409,31 @@ function NotificationSettings() {
         <div className="mb-4 flex items-center gap-3">
           <MessageCircle className="text-emerald-600" size={20} />
           <div>
-            <h2 className="font-semibold text-slate-900 dark:text-slate-100">WhatsApp (optional)</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Cloud API is off by default. Manual WhatsApp sharing is free and does not send automatically.</p>
+            <h2 className="font-semibold text-slate-900 dark:text-slate-100">Telegram bot notifications (optional)</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Free bot messaging, disabled until both the server token and your explicit opt-in are configured.</p>
           </div>
         </div>
-        <label className={labelClass}>Shop owner WhatsApp number (E.164)
-          <input type="tel" value={settings.whatsapp_number} onChange={(event) => { setField('whatsapp_number', event.target.value); setWhatsappOptIn(false) }} placeholder="+919876543210" className={inputClass} />
+        <label className={labelClass}>Telegram chat ID
+          <input type="text" inputMode="numeric" value={settings.telegram_chat_id} onChange={(event) => { setField('telegram_chat_id', event.target.value); setTelegramOptIn(false); setField('telegram_enabled', false) }} placeholder="For example, 123456789" className={inputClass} />
         </label>
         <label className="mt-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-          <input type="checkbox" checked={whatsappOptIn} onChange={(event) => setWhatsappOptIn(event.target.checked)} className="mt-1 accent-primary-600" />
-          I confirm this is my business number, that I control it, and that I opt in to approved WhatsApp notification templates.
+          <input type="checkbox" checked={telegramOptIn} onChange={(event) => { setTelegramOptIn(event.target.checked); if (!event.target.checked) setField('telegram_enabled', false) }} className="mt-1 accent-primary-600" />
+          I control this chat and opt in to receiving Orvix notifications from my Telegram bot.
         </label>
         <label className="mt-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-          <input type="checkbox" checked={settings.whatsapp_enabled} onChange={(event) => handleWhatsappToggle(event.target.checked)} className="mt-1 accent-primary-600" />
-          Enable WhatsApp Cloud API alerts (may incur charges)
+          <input type="checkbox" checked={settings.telegram_enabled} onChange={(event) => handleTelegramToggle(event.target.checked)} className="mt-1 accent-primary-600" />
+          Enable Telegram alerts and daily report
         </label>
-        <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-          {provider?.whatsapp?.possibleCharges || 'WhatsApp Cloud API may incur charges under Meta pricing. It will remain disabled unless server credentials, an approved template, and your explicit opt-in are present.'}
+        <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+          Standard Telegram bot messages have no per-message fee; Telegram rate limits and normal internet/data charges may apply. Orvix never sends until the bot is enabled and this chat is opted in.
         </div>
         <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
-          Cloud API status: {provider?.whatsapp?.cloudConfigured ? 'configured on server' : 'not configured'}.
+          Server bot status: {provider?.telegram?.configured ? 'configured' : 'not configured'}.
         </p>
+        <button type="button" onClick={() => runAction('test-telegram', sendNotificationTestTelegram)} disabled={busyAction === 'test-telegram' || !settings.telegram_chat_id || !telegramOptIn} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200">
+          {busyAction === 'test-telegram' ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Send test Telegram message
+        </button>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Create a bot with Telegram’s @BotFather, set TELEGRAM_ENABLED=true and TELEGRAM_BOT_TOKEN on the server, send /start to your bot, then run npm run --prefix server telegram:chat-ids in a terminal where the server token is configured. The command prints chat IDs only. Never paste the bot token into this page.</p>
         <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
           <input type="checkbox" checked={settings.demo_mode} disabled={provider?.demoModeForced} onChange={(event) => setField('demo_mode', event.target.checked)} className="mt-1 accent-primary-600" />
           Demo mode: simulate notification delivery without sending any real message
@@ -439,13 +445,14 @@ function NotificationSettings() {
         <div className="mt-3 space-y-3 text-sm leading-6 text-slate-600 dark:text-slate-400">
           <p><strong className="text-slate-800 dark:text-slate-200">Gmail (free-first):</strong> enable 2-Step Verification on the mailbox, create a Google App Password, then set server-only SMTP_HOST=smtp.gmail.com, SMTP_PORT=465, SMTP_SECURE=true, SMTP_USER, SMTP_PASS, and SMTP_FROM. Never use your normal Gmail password or expose these values to the browser.</p>
           <p><strong className="text-slate-800 dark:text-slate-200">Resend (optional):</strong> set EMAIL_PROVIDER=resend, RESEND_API_KEY and RESEND_FROM_EMAIL on the API. Verify the sender domain/address in Resend and confirm the account's current free-tier limits.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">WhatsApp Cloud API (optional):</strong> configure WHATSAPP_ENABLED=true, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN, WHATSAPP_TEMPLATE_NAME, and optionally WHATSAPP_TEMPLATE_LANGUAGE / WHATSAPP_GRAPH_API_VERSION. Submit and obtain Meta approval for the template before sending. Meta pricing may apply; configuration alone does not enable sending in Orvix.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Troubleshooting:</strong> confirm server env values, provider sender verification, Gmail App Password status, verified recipient state, and worker health at /health/notifications. Delivery status “sent” means provider accepted the request, not that the inbox/WhatsApp recipient received it.</p>
+          <p><strong className="text-slate-800 dark:text-slate-200">Telegram (optional):</strong> create a bot with @BotFather, store TELEGRAM_BOT_TOKEN in server secrets, set TELEGRAM_ENABLED=true, then send /start from the receiving account and enter its numeric chat ID. Bot tokens stay server-side; standard bot messages have no per-message fee, but Telegram rate limits apply.</p>
+          <p><strong className="text-slate-800 dark:text-slate-200">Manual WhatsApp:</strong> the Notification Center can still open a prefilled wa.me message for you to review and send yourself; Orvix does not use a WhatsApp API.</p>
+          <p><strong className="text-slate-800 dark:text-slate-200">Troubleshooting:</strong> confirm server env values, provider sender verification, Gmail App Password status, verified recipient state, and worker health at /health/notifications. Delivery status “sent” means the provider accepted the request, not that the email or Telegram recipient received/read it.</p>
         </div>
       </section>
 
       <div className="sticky bottom-4 flex justify-end">
-        <button type="button" onClick={() => save({ whatsapp_opt_in: whatsappOptIn })} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-primary-700 disabled:opacity-60">
+        <button type="button" onClick={() => save({ telegram_opt_in: telegramOptIn })} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-primary-700 disabled:opacity-60">
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}Save notification settings
         </button>
       </div>

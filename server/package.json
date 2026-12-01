@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "test": "node --test",
     "notifications:worker": "node scripts/notification-worker.js",
+    "telegram:chat-ids": "node scripts/list-telegram-chat-ids.js",
     "seed:demo": "node scripts/seed-demo-data.js",
     "seed:live-test": "node scripts/seed-demo-data.js --mode live-test",
     "seed:uci-retail": "node scripts/import-uci-online-retail.js",

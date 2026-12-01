@@ -34,11 +34,9 @@ const getProviderStatus = () => {
     from: provider === 'resend'
       ? process.env.RESEND_FROM_EMAIL || null
       : process.env.SMTP_FROM || process.env.SMTP_USER || null,
-    whatsappCloudConfigured: Boolean(
-      process.env.WHATSAPP_ENABLED === 'true'
-      && process.env.WHATSAPP_PHONE_NUMBER_ID
-      && process.env.WHATSAPP_ACCESS_TOKEN
-      && process.env.WHATSAPP_TEMPLATE_NAME
+    telegramConfigured: Boolean(
+      process.env.TELEGRAM_ENABLED === 'true'
+      && process.env.TELEGRAM_BOT_TOKEN
     ),
     frontendUrlConfigured: Boolean(getFrontendUrl())
   };
@@ -99,47 +97,33 @@ const sendEmail = async ({ to, subject, html, text }) => {
   return { provider: 'gmail', messageId: result.messageId || null };
 };
 
-const sendWhatsAppTemplate = async ({ to, parameters }) => {
+const sendTelegramMessage = async ({ chatId, text }) => {
   const config = getProviderStatus();
-  if (!config.whatsappCloudConfigured) {
-    const error = new Error('WhatsApp Cloud API is not enabled and fully configured.');
-    error.code = 'WHATSAPP_PROVIDER_NOT_CONFIGURED';
+  if (!config.telegramConfigured) {
+    const error = new Error('Telegram Bot API is not enabled and configured.');
+    error.code = 'TELEGRAM_PROVIDER_NOT_CONFIGURED';
     throw error;
   }
-  const apiVersion = process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0';
-  const response = await fetch(
-    `https://graph.facebook.com/${apiVersion}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to,
-        type: 'template',
-        template: {
-          name: process.env.WHATSAPP_TEMPLATE_NAME,
-          language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en_US' },
-          components: [{
-            type: 'body',
-            parameters: parameters.map((text) => ({ type: 'text', text: String(text) }))
-          }]
-        }
-      }),
-      signal: AbortSignal.timeout(15000)
-    }
-  );
+  const response = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: String(text || '').slice(0, 4000),
+      disable_web_page_preview: true
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error('WhatsApp Cloud API rejected the template request.');
-    error.code = `WHATSAPP_HTTP_${response.status}`;
+  if (!response.ok || !data.ok) {
+    const error = new Error('Telegram Bot API rejected the message request.');
+    const statusCode = Number.isSafeInteger(data.error_code) ? data.error_code : response.status;
+    error.code = `TELEGRAM_HTTP_${statusCode}`;
     throw error;
   }
   return {
-    provider: 'whatsapp_cloud',
-    messageId: data.messages?.[0]?.id || null
+    provider: 'telegram_bot',
+    messageId: data.result?.message_id ? String(data.result.message_id) : null
   };
 };
 
@@ -217,6 +201,49 @@ const renderDigestEmail = ({ shopName, digest }) => {
     text: `${shopName} — Daily stock digest for ${digest.localDate}. Stock actions: ${digest.stockProducts.length}; expiry risks: ${digest.expiryBatches.length}; overdue deliveries: ${digest.overdueOrders.length}; pending orders: ${digest.pendingOrders.length}.`,
     subject: `${shopName} — Daily stock digest`
   };
+};
+
+const renderDigestText = ({ shopName, digest }) => {
+  const lines = [
+    `${shopName} — Daily stock digest`,
+    `Report date: ${digest.localDate}`
+  ];
+  if (digest.sections.stock) {
+    lines.push('', `Stock and reorder (${digest.stockProducts.length} products)`);
+    lines.push(...(digest.stockProducts.length
+      ? digest.stockProducts.map((item) =>
+        `- ${item.name}${item.sku ? ` (${item.sku})` : ''}: stock ${item.stock_quantity}, minimum ${item.reorder_level}, suggested reorder ${item.reorder_quantity}`
+      )
+      : ['No stock actions today.']));
+    if (digest.sections.stock_value) lines.push(`Estimated stock value: ${digest.stockValue}`);
+  }
+  if (digest.sections.expiry) {
+    lines.push('', `Expiry risks (${digest.expiryBatches.length} batches)`);
+    lines.push(...(digest.expiryBatches.length
+      ? digest.expiryBatches.map((batch) =>
+        `- ${batch.product_name}: ${batch.quantity_remaining} units, expires ${batch.expiry_date}`
+      )
+      : ['No near-expiry batches found.']));
+  }
+  if (digest.sections.deliveries) {
+    lines.push('', `Overdue deliveries (${digest.overdueOrders.length})`);
+    lines.push(...(digest.overdueOrders.length
+      ? digest.overdueOrders.map((order) =>
+        `- PO #${order.id} from ${order.supplier_name}, expected ${order.expected_delivery_date}`
+      )
+      : ['No overdue deliveries.']));
+  }
+  if (digest.sections.purchase_orders) {
+    lines.push('', `Pending purchase orders (${digest.pendingOrders.length})`);
+    lines.push(...(digest.pendingOrders.length
+      ? digest.pendingOrders.map((order) =>
+        `- PO #${order.id} from ${order.supplier_name}: ${order.status}${order.expected_delivery_date ? `, expected ${order.expected_delivery_date}` : ''}`
+      )
+      : ['No pending purchase orders.']));
+  }
+  const frontendUrl = getFrontendUrl();
+  if (frontendUrl) lines.push('', `Review in Orvix: ${frontendUrl}/inventory`);
+  return lines.join('\n').slice(0, 4000);
 };
 
 const buildDailyDigest = async (client, shopId, sections, localDate, thresholds = {}) => {
@@ -330,7 +357,8 @@ module.exports = {
   getFrontendUrl,
   getProviderStatus,
   renderDigestEmail,
+  renderDigestText,
   renderNotificationEmail,
   sendEmail,
-  sendWhatsAppTemplate
+  sendTelegramMessage
 };

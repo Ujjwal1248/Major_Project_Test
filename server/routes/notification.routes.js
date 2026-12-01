@@ -12,6 +12,7 @@ router.post('/recipients', authorizeRoles('admin'), controller.addRecipient);
 router.post('/recipients/:id/verify', authorizeRoles('admin'), controller.verifyRecipient);
 router.delete('/recipients/:id', authorizeRoles('admin'), controller.removeRecipient);
 router.post('/test-email', authorizeRoles('admin'), controller.sendTestEmail);
+router.post('/test-telegram', authorizeRoles('admin'), controller.sendTestTelegram);
 router.post('/daily-report', authorizeRoles('admin'), controller.sendDailyReportNow);
 router.get('/export.csv', controller.exportCsv);
 router.post('/read-all', controller.markAllRead);

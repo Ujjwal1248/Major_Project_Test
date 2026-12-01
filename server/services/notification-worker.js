@@ -2,12 +2,12 @@ const pool = require('../db/db');
 const logger = require('../utils/logger');
 const {
   buildDailyDigest,
-  getFrontendUrl,
   getProviderStatus,
   renderDigestEmail,
+  renderDigestText,
   renderNotificationEmail,
   sendEmail,
-  sendWhatsAppTemplate
+  sendTelegramMessage
 } = require('./notification.service');
 
 const WORKER_NAME = 'orvix-notifications';
@@ -133,21 +133,20 @@ const queueForEvent = async (event, preferences, shopId) => {
   }
 
   if (
-    preferences.whatsapp_enabled
-    && preferences.whatsapp_number
-    && preferences.whatsapp_opt_in_at
-    && preferences.whatsapp_verified_at
-    && getProviderStatus().whatsappCloudConfigured
+    preferences.telegram_enabled
+    && preferences.telegram_chat_id
+    && preferences.telegram_opt_in_at
+    && (getProviderStatus().telegramConfigured || isDemo)
   ) {
     await pool.query(
       `INSERT INTO notification_delivery_attempts
        (shop_id, event_id, channel, provider, status, recipient_address, payload)
-       VALUES ($1, $2, 'whatsapp', 'whatsapp_cloud', $3, $4, $5::jsonb)`,
+       VALUES ($1, $2, 'telegram', 'telegram_bot', $3, $4, $5::jsonb)`,
       [
         shopId,
         event.id,
         isDemo ? 'simulated' : 'queued',
-        preferences.whatsapp_number,
+        preferences.telegram_chat_id,
         JSON.stringify({ kind: 'event' })
       ]
     );
@@ -203,7 +202,12 @@ const recordEvent = async ({
 
   const reminderHours = Number(preferences.reminder_interval_hours || 24);
   const deliveryModes = { ...DEFAULT_DELIVERY_MODES, ...(preferences.delivery_modes || {}) };
-  const dispatchable = (preferences.email_enabled || preferences.whatsapp_enabled)
+  const isDemo = preferences.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
+  const telegramReady = preferences.telegram_enabled
+    && preferences.telegram_chat_id
+    && preferences.telegram_opt_in_at
+    && (getProviderStatus().telegramConfigured || isDemo);
+  const dispatchable = (preferences.email_enabled || telegramReady)
     && !inQuietHours(preferences, preferences.timezone)
     && !(event.snoozed_until && new Date(event.snoozed_until) > new Date())
     && deliveryModes[category] === 'instant'
@@ -416,14 +420,23 @@ const scanInventoryAlerts = async () => {
 };
 
 const queueDailyDigest = async (shop, preferences, localDate, kind = 'daily_digest') => {
-  const recipients = await pool.query(
-    'SELECT id, email FROM notification_recipients WHERE shop_id = $1 AND is_verified = TRUE ORDER BY id',
-    [shop.id]
-  );
-  if (!recipients.rows.length) {
+  const isDemo = preferences.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
+  const recipients = preferences.email_enabled
+    ? await pool.query(
+      `SELECT id, email FROM notification_recipients
+       WHERE shop_id = $1 AND is_verified = TRUE ORDER BY id`,
+      [shop.id]
+    )
+    : { rows: [] };
+  const telegramReady = preferences.telegram_enabled
+    && preferences.telegram_chat_id
+    && preferences.telegram_opt_in_at
+    && (getProviderStatus().telegramConfigured || isDemo);
+  const total = recipients.rows.length + (telegramReady ? 1 : 0);
+  if (!total) {
     return { queued: 0, skipped: 'No verified recipients are configured.' };
   }
-  if (preferences.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true') {
+  if (isDemo) {
     for (const recipient of recipients.rows) {
       await pool.query(
         `INSERT INTO notification_delivery_attempts
@@ -439,7 +452,20 @@ const queueDailyDigest = async (shop, preferences, localDate, kind = 'daily_dige
         ]
       );
     }
-    return { queued: recipients.rows.length, simulated: true };
+    if (telegramReady) {
+      await pool.query(
+        `INSERT INTO notification_delivery_attempts
+         (shop_id, channel, provider, status, recipient_address, subject, payload)
+         VALUES ($1, 'telegram', 'telegram_bot', 'simulated', $2, $3, $4::jsonb)`,
+        [
+          shop.id,
+          preferences.telegram_chat_id,
+          `${shop.name} — Daily stock digest`,
+          JSON.stringify({ kind, local_date: localDate })
+        ]
+      );
+    }
+    return { queued: total, simulated: true };
   }
   for (const recipient of recipients.rows) {
     await pool.query(
@@ -456,7 +482,20 @@ const queueDailyDigest = async (shop, preferences, localDate, kind = 'daily_dige
       ]
     );
   }
-  return { queued: recipients.rows.length };
+  if (telegramReady) {
+    await pool.query(
+      `INSERT INTO notification_delivery_attempts
+       (shop_id, channel, provider, recipient_address, subject, payload)
+       VALUES ($1, 'telegram', 'telegram_bot', $2, $3, $4::jsonb)`,
+      [
+        shop.id,
+        preferences.telegram_chat_id,
+        `${shop.name} — Daily stock digest`,
+        JSON.stringify({ kind, local_date: localDate })
+      ]
+    );
+  }
+  return { queued: total };
 };
 
 const scheduleDailyDigests = async () => {
@@ -464,7 +503,8 @@ const scheduleDailyDigests = async () => {
     `SELECT p.*, s.name AS shop_name
      FROM notification_preferences p
      JOIN shop_details s ON s.id = p.shop_id
-     WHERE p.daily_report_enabled = TRUE AND p.email_enabled = TRUE`
+     WHERE p.daily_report_enabled = TRUE
+       AND (p.email_enabled = TRUE OR p.telegram_enabled = TRUE)`
   );
   for (const preferences of result.rows) {
     const local = formatLocalDateTime(new Date(), preferences.timezone);
@@ -557,7 +597,24 @@ const claimDelivery = async () => {
 
 const processDelivery = async (attempt) => {
   if (attempt.status === 'simulated') return;
+  if (!['email', 'telegram'].includes(attempt.channel)) {
+    const error = new Error('This notification channel is no longer supported.');
+    error.code = 'RETIRED_DELIVERY_CHANNEL';
+    throw error;
+  }
   const preference = await getPreferences(attempt.shop_id);
+  if (attempt.channel === 'telegram') {
+    const isTest = attempt.payload?.kind === 'test_telegram';
+    if (
+      !preference?.telegram_opt_in_at
+      || preference.telegram_chat_id !== attempt.recipient_address
+      || (!isTest && !preference.telegram_enabled)
+    ) {
+      const error = new Error('Telegram recipient consent is no longer active.');
+      error.code = 'TELEGRAM_OPT_IN_REVOKED';
+      throw error;
+    }
+  }
   if (attempt.recipient_id) {
     const recipient = await pool.query(
       'SELECT is_verified FROM notification_recipients WHERE id = $1 AND shop_id = $2',
@@ -571,7 +628,12 @@ const processDelivery = async (attempt) => {
   }
 
   let sendResult;
-  if (attempt.payload?.kind === 'test_email') {
+  if (attempt.payload?.kind === 'test_telegram') {
+    sendResult = await sendTelegramMessage({
+      chatId: attempt.recipient_address,
+      text: 'This is a test notification from your Orvix notification settings.'
+    });
+  } else if (attempt.payload?.kind === 'test_email') {
     sendResult = await sendEmail({
       to: attempt.recipient_address,
       subject: 'Orvix notification test',
@@ -588,10 +650,16 @@ const processDelivery = async (attempt) => {
       localDate,
       preference.category_thresholds || {}
     );
-    sendResult = await sendEmail({
-      to: attempt.recipient_address,
-      ...renderDigestEmail({ shopName: shopResult.rows[0]?.name || 'Orvix', digest })
-    });
+    const shopName = shopResult.rows[0]?.name || 'Orvix';
+    sendResult = attempt.channel === 'telegram'
+      ? await sendTelegramMessage({
+        chatId: attempt.recipient_address,
+        text: renderDigestText({ shopName, digest })
+      })
+      : await sendEmail({
+        to: attempt.recipient_address,
+        ...renderDigestEmail({ shopName, digest })
+      });
   } else if (attempt.payload?.kind === 'event') {
     const event = await getEventForDelivery(attempt.event_id);
     if (!event) {
@@ -599,36 +667,17 @@ const processDelivery = async (attempt) => {
       error.code = 'EVENT_NOT_FOUND';
       throw error;
     }
-    if (attempt.channel === 'whatsapp') {
-      const metadata = event.metadata || {};
-      const frontendUrl = getFrontendUrl();
-      const link = event.purchase_order_id ? `${frontendUrl || ''}/purchasing?order=${encodeURIComponent(event.purchase_order_id)}`
-        : event.product_id ? `${frontendUrl || ''}/products?${new URLSearchParams({ search: event.product_name || event.sku || '' })}`
-          : `${frontendUrl || ''}/notifications`;
-      sendResult = await sendWhatsAppTemplate({
-        to: attempt.recipient_address,
-        parameters: [
-          event.title,
-          String(event.priority).toUpperCase(),
-          event.product_name || event.supplier_name || 'Inventory',
-          event.sku || '',
-          event.stock_quantity ?? metadata.stock_quantity ?? '',
-          event.reorder_level ?? metadata.reorder_level ?? '',
-          metadata.reorder_quantity ?? '',
-          event.message,
-          link
-        ]
-      });
-    } else {
-      const shopResult = await pool.query('SELECT name FROM shop_details WHERE id = $1', [attempt.shop_id]);
-      sendResult = await sendEmail({
-        to: attempt.recipient_address,
-        ...renderNotificationEmail({
-          shopName: shopResult.rows[0]?.name || 'Orvix',
-          event: { ...event, ...(event.metadata || {}) }
-        })
-      });
-    }
+    const shopResult = await pool.query('SELECT name FROM shop_details WHERE id = $1', [attempt.shop_id]);
+    const message = renderNotificationEmail({
+      shopName: shopResult.rows[0]?.name || 'Orvix',
+      event: { ...event, ...(event.metadata || {}) }
+    });
+    sendResult = attempt.channel === 'telegram'
+      ? await sendTelegramMessage({
+        chatId: attempt.recipient_address,
+        text: message.text
+      })
+      : await sendEmail({ to: attempt.recipient_address, ...message });
   } else {
     const error = new Error('Unknown notification job type.');
     error.code = 'UNKNOWN_DELIVERY_TYPE';
@@ -663,7 +712,13 @@ const processDeliveryQueue = async (maximum = 25) => {
       await processDelivery(attempt);
     } catch (error) {
       const code = String(error.code || 'PROVIDER_ERROR').replace(/[^A-Z0-9_-]/gi, '').slice(0, 80);
-      const permanent = ['RECIPIENT_NOT_VERIFIED', 'EVENT_NOT_FOUND', 'UNKNOWN_DELIVERY_TYPE'].includes(code);
+      const permanent = [
+        'RECIPIENT_NOT_VERIFIED',
+        'TELEGRAM_OPT_IN_REVOKED',
+        'RETIRED_DELIVERY_CHANNEL',
+        'EVENT_NOT_FOUND',
+        'UNKNOWN_DELIVERY_TYPE'
+      ].includes(code);
       const final = permanent || Number(attempt.attempt_count) >= Number(attempt.max_attempts);
       const delayMinutes = Math.min(
         MAX_RETRY_DELAY_MINUTES,

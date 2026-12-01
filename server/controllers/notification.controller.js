@@ -100,13 +100,13 @@ const getSettings = async (req, res) => {
           from: provider.from,
           limits: 'Provider quotas and rate limits apply; check your provider account before enabling notifications.'
         },
-        whatsapp: {
-          cloudConfigured: provider.whatsappCloudConfigured,
-          automatedSendingEnabled: provider.whatsappCloudConfigured
-            && preferences.whatsapp_enabled
-            && Boolean(preferences.whatsapp_verified_at)
-            && Boolean(preferences.whatsapp_opt_in_at),
-          possibleCharges: 'Meta may charge for WhatsApp Cloud API messages or conversations under its current pricing.'
+        telegram: {
+          configured: provider.telegramConfigured,
+          automatedSendingEnabled: provider.telegramConfigured
+            && preferences.telegram_enabled
+            && Boolean(preferences.telegram_chat_id)
+            && Boolean(preferences.telegram_opt_in_at),
+          limits: 'Telegram Bot API is optional and has no per-message fee for standard bot messaging. Telegram rate limits apply.'
         },
         frontendUrlConfigured: provider.frontendUrlConfigured
       },
@@ -120,8 +120,8 @@ const getSettings = async (req, res) => {
 const updateSettings = async (req, res) => {
   const body = req.body || {};
   const booleanFields = [
-    'email_enabled', 'whatsapp_enabled', 'daily_report_enabled',
-    'send_when_healthy', 'demo_mode'
+    'email_enabled', 'telegram_enabled', 'daily_report_enabled',
+    'send_when_healthy', 'demo_mode', 'telegram_opt_in'
   ];
   for (const field of booleanFields) {
     if (Object.hasOwn(body, field) && typeof body[field] !== 'boolean') {
@@ -204,26 +204,22 @@ const updateSettings = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Quiet hours must use HH:MM or be empty.' });
     }
   }
-  if (Object.hasOwn(body, 'whatsapp_number')
-      && body.whatsapp_number !== null
-      && (typeof body.whatsapp_number !== 'string' || !/^\+[1-9]\d{7,14}$/.test(body.whatsapp_number))) {
-    return res.status(400).json({ success: false, message: 'WhatsApp number must use international E.164 format.' });
+  if (Object.hasOwn(body, 'telegram_chat_id')
+      && body.telegram_chat_id !== null
+      && (typeof body.telegram_chat_id !== 'string' || !/^-?\d{1,20}$/.test(body.telegram_chat_id))) {
+    return res.status(400).json({ success: false, message: 'Telegram chat ID must be a numeric chat ID.' });
   }
-  const whatsappOptIn = body.whatsapp_opt_in;
-  if (whatsappOptIn !== undefined && typeof whatsappOptIn !== 'boolean') {
-    return res.status(400).json({ success: false, message: 'WhatsApp opt-in must be a boolean.' });
+  const telegramOptIn = body.telegram_opt_in;
+  if (body.telegram_enabled === true && telegramOptIn !== true) {
+    return res.status(400).json({ success: false, message: 'Confirm control of the Telegram chat and opt in before enabling bot messages.' });
   }
-  if (body.whatsapp_enabled === true && whatsappOptIn !== true) {
-    return res.status(400).json({ success: false, message: 'Explicitly confirm WhatsApp number ownership and opt-in before enabling Cloud messages.' });
-  }
-  if (whatsappOptIn === true && !body.whatsapp_number) {
-    return res.status(400).json({ success: false, message: 'Add a WhatsApp number before confirming opt-in.' });
-  }
-
   try {
     const shop = await getShop();
     const existing = await getOrCreatePreferences(shop.id);
     const value = (field, fallback) => Object.hasOwn(body, field) ? body[field] : fallback;
+    if (telegramOptIn === true && !value('telegram_chat_id', existing.telegram_chat_id)) {
+      return res.status(400).json({ success: false, message: 'Add a Telegram chat ID before confirming opt-in.' });
+    }
     const quietStart = value('quiet_hours_start', existing.quiet_hours_start);
     const quietEnd = value('quiet_hours_end', existing.quiet_hours_end);
     if (Boolean(quietStart) !== Boolean(quietEnd)) {
@@ -260,29 +256,26 @@ const updateSettings = async (req, res) => {
       ...(existing.report_sections || {}),
       ...(body.report_sections || {})
     };
-    const numberChanged = Object.hasOwn(body, 'whatsapp_number')
-      && body.whatsapp_number !== existing.whatsapp_number;
-    const revokeWhatsappConsent = numberChanged || whatsappOptIn === false;
-    const verifiedAt = whatsappOptIn === true
+    const chatChanged = Object.hasOwn(body, 'telegram_chat_id')
+      && body.telegram_chat_id !== existing.telegram_chat_id;
+    const revokeTelegramConsent = telegramOptIn === false || (chatChanged && telegramOptIn !== true);
+    const optedInAt = telegramOptIn === true
       ? new Date().toISOString()
-      : revokeWhatsappConsent ? null : existing.whatsapp_verified_at;
-    const optedInAt = whatsappOptIn === true
-      ? new Date().toISOString()
-      : revokeWhatsappConsent ? null : existing.whatsapp_opt_in_at;
+      : revokeTelegramConsent ? null : existing.telegram_opt_in_at;
     const updated = await pool.query(
       `UPDATE notification_preferences SET
-         email_enabled = $1, whatsapp_enabled = $2, daily_report_enabled = $3,
+         email_enabled = $1, telegram_enabled = $2, daily_report_enabled = $3,
          daily_report_time = $4, timezone = $5, send_when_healthy = $6,
          report_sections = $7::jsonb, alert_categories = $8::jsonb,
          delivery_modes = $9::jsonb, category_thresholds = $10::jsonb,
          quiet_hours_start = $11, quiet_hours_end = $12,
          reminder_interval_hours = $13, max_notifications_per_day = $14,
-         whatsapp_number = $15, whatsapp_opt_in_at = $16, whatsapp_verified_at = $17,
-         demo_mode = $18, updated_at = CURRENT_TIMESTAMP
-       WHERE shop_id = $19 RETURNING *`,
+         telegram_chat_id = $15, telegram_opt_in_at = $16,
+         demo_mode = $17, updated_at = CURRENT_TIMESTAMP
+       WHERE shop_id = $18 RETURNING *`,
       [
         value('email_enabled', existing.email_enabled),
-        revokeWhatsappConsent ? false : value('whatsapp_enabled', existing.whatsapp_enabled),
+        revokeTelegramConsent ? false : value('telegram_enabled', existing.telegram_enabled),
         value('daily_report_enabled', existing.daily_report_enabled),
         value('daily_report_time', existing.daily_report_time),
         value('timezone', existing.timezone),
@@ -295,9 +288,8 @@ const updateSettings = async (req, res) => {
         value('quiet_hours_end', existing.quiet_hours_end),
         value('reminder_interval_hours', existing.reminder_interval_hours),
         value('max_notifications_per_day', existing.max_notifications_per_day),
-        value('whatsapp_number', existing.whatsapp_number),
+        value('telegram_chat_id', existing.telegram_chat_id),
         optedInAt,
-        verifiedAt,
         process.env.NOTIFICATIONS_DEMO_MODE === 'true' ? true : value('demo_mode', existing.demo_mode),
         shop.id
       ]
@@ -344,12 +336,27 @@ const addRecipient = async (req, res) => {
       return res.status(409).json({ success: false, message: 'That address is already verified. Remove it first if you need to replace it.' });
     }
     if (!demo) {
-      await sendEmail({
-        to: email,
-        subject: 'Verify your Orvix notification email',
-        text: `Your Orvix email verification code is ${code}. It expires in 15 minutes.`,
-        html: `<p>Your Orvix email verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p><p>It expires in 15 minutes. If you did not request this, ignore this email.</p>`
-      });
+      try {
+        await sendEmail({
+          to: email,
+          subject: 'Verify your Orvix notification email',
+          text: `Your Orvix email verification code is ${code}. It expires in 15 minutes.`,
+          html: `<p>Your Orvix email verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p><p>It expires in 15 minutes. If you did not request this, ignore this email.</p>`
+        });
+      } catch (error) {
+        const errorCode = String(error.code || 'EMAIL_PROVIDER_ERROR')
+          .replace(/[^A-Z0-9_-]/gi, '')
+          .slice(0, 80);
+        logger.warn('Notification recipient verification email could not be sent', {
+          provider: provider.provider,
+          errorCode
+        });
+        return res.status(502).json({
+          success: false,
+          message: 'Recipient was saved, but the verification email could not be sent. Check the email provider configuration and server logs, then retry.',
+          errorCode
+        });
+      }
     }
     return res.status(201).json({
       success: true,
@@ -505,21 +512,81 @@ const sendTestEmail = async (req, res) => {
   }
 };
 
+const sendTestTelegram = async (req, res) => {
+  try {
+    const shop = await getShop();
+    const settings = await getOrCreatePreferences(shop.id);
+    if (!settings.telegram_chat_id || !settings.telegram_opt_in_at) {
+      return res.status(409).json({
+        success: false,
+        message: 'Add a Telegram chat ID and confirm opt-in before sending a test notification.'
+      });
+    }
+    const provider = getProviderStatus();
+    const demo = settings.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
+    if (!provider.telegramConfigured && !demo) {
+      return res.status(503).json({
+        success: false,
+        message: 'Telegram bot is not configured on the server.',
+        errorCode: 'TELEGRAM_PROVIDER_NOT_CONFIGURED'
+      });
+    }
+    await pool.query(
+      `INSERT INTO notification_delivery_attempts
+       (shop_id, channel, provider, status, recipient_address, subject, payload)
+       VALUES ($1, 'telegram', 'telegram_bot', $2, $3, 'Orvix notification test', $4::jsonb)`,
+      [
+        shop.id,
+        demo ? 'simulated' : 'queued',
+        settings.telegram_chat_id,
+        JSON.stringify({ kind: 'test_telegram' })
+      ]
+    );
+    return res.status(202).json({
+      success: true,
+      queued: 1,
+      simulated: demo,
+      message: demo ? 'Telegram test simulated; no message was sent.' : 'Telegram test notification queued.'
+    });
+  } catch (error) {
+    return errorResponse(res, error, 'Could not queue Telegram test');
+  }
+};
+
 const sendDailyReportNow = async (req, res) => {
   try {
     const shop = await getShop();
     const settings = await getOrCreatePreferences(shop.id);
-    const recipients = await pool.query(
-      'SELECT id, email FROM notification_recipients WHERE shop_id = $1 AND is_verified = TRUE',
-      [shop.id]
-    );
-    if (!recipients.rows.length) {
-      return res.status(409).json({ success: false, message: 'Add and verify at least one recipient first.' });
+    const emailRecipients = settings.email_enabled
+      ? await pool.query(
+        'SELECT id, email FROM notification_recipients WHERE shop_id = $1 AND is_verified = TRUE',
+        [shop.id]
+      )
+      : { rows: [] };
+    const telegramReady = settings.telegram_enabled
+      && settings.telegram_chat_id
+      && settings.telegram_opt_in_at;
+    if (!emailRecipients.rows.length && !telegramReady) {
+      return res.status(409).json({
+        success: false,
+        message: 'Enable a channel and configure its verified/opted-in recipient first.'
+      });
     }
     const provider = getProviderStatus();
     const demo = settings.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
-    if (!provider.configured && !demo) {
-      return res.status(503).json({ success: false, message: 'Email provider is not configured.', errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED' });
+    if (emailRecipients.rows.length && !provider.configured && !demo) {
+      return res.status(503).json({
+        success: false,
+        message: 'Email provider is not configured.',
+        errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED'
+      });
+    }
+    if (telegramReady && !provider.telegramConfigured && !demo) {
+      return res.status(503).json({
+        success: false,
+        message: 'Telegram bot is not configured on the server.',
+        errorCode: 'TELEGRAM_PROVIDER_NOT_CONFIGURED'
+      });
     }
     const localDate = new Intl.DateTimeFormat('en-CA', {
       timeZone: settings.timezone,
@@ -527,7 +594,7 @@ const sendDailyReportNow = async (req, res) => {
       month: '2-digit',
       day: '2-digit'
     }).format(new Date());
-    for (const recipient of recipients.rows) {
+    for (const recipient of emailRecipients.rows) {
       await pool.query(
         `INSERT INTO notification_delivery_attempts
          (shop_id, recipient_id, channel, provider, status, recipient_address, subject, payload)
@@ -543,11 +610,26 @@ const sendDailyReportNow = async (req, res) => {
         ]
       );
     }
+    if (telegramReady) {
+      await pool.query(
+        `INSERT INTO notification_delivery_attempts
+         (shop_id, channel, provider, status, recipient_address, subject, payload)
+         VALUES ($1, 'telegram', 'telegram_bot', $2, $3, $4, $5::jsonb)`,
+        [
+          shop.id,
+          demo ? 'simulated' : 'queued',
+          settings.telegram_chat_id,
+          `${shop.name} — Daily stock digest`,
+          JSON.stringify({ kind: 'manual_digest', local_date: localDate })
+        ]
+      );
+    }
+    const queued = emailRecipients.rows.length + (telegramReady ? 1 : 0);
     return res.status(202).json({
       success: true,
-      queued: recipients.rows.length,
+      queued,
       simulated: demo,
-      message: demo ? 'Daily report simulated; no email was sent.' : 'Daily report queued for verified recipients.'
+      message: demo ? 'Daily report simulated; no message was sent.' : 'Daily report queued for configured recipients.'
     });
   } catch (error) {
     return errorResponse(res, error, 'Could not queue daily report');
@@ -752,6 +834,7 @@ const retryDelivery = async (req, res) => {
        SET status = 'queued', attempt_count = 0, next_attempt_at = CURRENT_TIMESTAMP,
            safe_error = NULL, updated_at = CURRENT_TIMESTAMP
        WHERE d.id = $1 AND d.shop_id = $2 AND d.status = 'failed'
+         AND d.channel IN ('email', 'telegram')
          AND (d.recipient_id IS NULL OR EXISTS (
            SELECT 1 FROM notification_recipients r
            WHERE r.id = d.recipient_id AND r.shop_id = d.shop_id AND r.is_verified = TRUE
@@ -870,6 +953,7 @@ module.exports = {
   retryDelivery,
   sendDailyReportNow,
   sendTestEmail,
+  sendTestTelegram,
   snooze,
   updateSettings,
   verifyRecipient
