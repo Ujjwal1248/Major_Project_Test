@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const nodemailer = require('nodemailer');
 const test = require('node:test');
 const pool = require('../db/db');
 const notificationRoutes = require('../routes/notification.routes');
@@ -10,6 +11,7 @@ const {
   addRecipient,
   discoverTelegramChats,
   retryDelivery,
+  sendTestEmail,
   snooze,
   updateSettings
 } = require('../controllers/notification.controller');
@@ -25,7 +27,9 @@ const {
   listTelegramChats,
   renderDigestEmail,
   renderDigestText,
+  renderDigestTelegram,
   renderNotificationEmail,
+  sendEmail,
   sendTelegramMessage
 } = require('../services/notification.service');
 
@@ -344,6 +348,48 @@ test('Telegram daily digest text includes enabled stock, expiry, and purchasing 
   assert.match(text, /PO #4 from Supplier A/);
   assert.match(text, /PO #5 from Supplier B/);
   assert.match(text, /Estimated stock value: 10\.00/);
+});
+
+test('Telegram daily digest uses a compact interactive summary instead of 60-row spam', () => {
+  const oldFrontendUrl = process.env.FRONTEND_URL;
+  process.env.FRONTEND_URL = 'https://orvix.example.com';
+  const rendered = renderDigestTelegram({
+    shopName: 'Test Shop',
+    digest: {
+      localDate: '2026-03-10',
+      sections: {
+        stock: true,
+        stock_value: true,
+        expiry: true,
+        deliveries: true,
+        purchase_orders: true
+      },
+      stockProducts: [
+        { name: 'Out of Stock', sku: 'OS-1', stock_quantity: 0, reorder_level: 10, reorder_quantity: 15 },
+        { name: 'Low Stock', sku: 'LS-1', stock_quantity: 3, reorder_level: 10, reorder_quantity: 8 },
+        ...Array.from({ length: 58 }, (_, index) => ({
+          name: `Product ${index}`,
+          stock_quantity: 0,
+          reorder_level: 10,
+          reorder_quantity: 0
+        }))
+      ],
+      stockValue: '125.50',
+      expiryBatches: [{ product_name: 'Medicine', quantity_remaining: 2, expiry_date: '2026-03-15' }],
+      overdueOrders: [{ id: 4, supplier_name: 'Supplier A', expected_delivery_date: '2026-03-09' }],
+      pendingOrders: [{ id: 5, supplier_name: 'Supplier B', status: 'pending' }]
+    }
+  });
+  assert.match(rendered.text, /Stockout \(1\)/);
+  assert.match(rendered.text, /Low stock \(1\)/);
+  assert.match(rendered.text, /Out of Stock/);
+  assert.match(rendered.text, /Low Stock/);
+  assert.doesNotMatch(rendered.text, /Product 57/);
+  assert.match(rendered.text, /Attention needed<\/b>: 2 products/);
+  assert.equal(rendered.replyMarkup.inline_keyboard[0][0].text, '📦 Review inventory');
+  assert.match(rendered.replyMarkup.inline_keyboard[0][0].url, /\/inventory$/);
+  if (oldFrontendUrl === undefined) delete process.env.FRONTEND_URL;
+  else process.env.FRONTEND_URL = oldFrontendUrl;
 });
 
 test('adding an email recipient activates it immediately without provider credentials', async () => {
@@ -805,6 +851,53 @@ test('provider status is free-first and email templates escape user data and use
     assert.doesNotMatch(email.html, /<script>/);
     assert.match(email.html, /&lt;Widget&gt;/);
   } finally {
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('Gmail SMTP retries the alternate port and returns a safe timeout code', async () => {
+  const originalCreateTransport = nodemailer.createTransport;
+  const oldEnvironment = saveEnvironment([
+    'EMAIL_PROVIDER',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM'
+  ]);
+  process.env.EMAIL_PROVIDER = 'gmail';
+  process.env.SMTP_HOST = 'smtp.gmail.com';
+  process.env.SMTP_PORT = '465';
+  process.env.SMTP_SECURE = 'true';
+  process.env.SMTP_USER = 'sender@example.com';
+  process.env.SMTP_PASS = 'test-app-password';
+  process.env.SMTP_FROM = 'sender@example.com';
+
+  const ports = [];
+  nodemailer.createTransport = (options) => {
+    ports.push(options.port);
+    return {
+      sendMail: async () => {
+        if (options.port === 465) {
+          throw Object.assign(new Error('network timeout'), { code: 'ETIMEDOUT' });
+        }
+        return { messageId: 'gmail-test-message' };
+      }
+    };
+  };
+  try {
+    const success = await sendEmail({
+      to: 'recipient@example.com',
+      subject: 'Test',
+      text: 'Test',
+      html: '<p>Test</p>'
+    });
+    assert.equal(success.provider, 'gmail');
+    assert.equal(success.messageId, 'gmail-test-message');
+    assert.deepEqual(ports, [465, 587]);
+  } finally {
+    nodemailer.createTransport = originalCreateTransport;
     restoreEnvironment(oldEnvironment);
   }
 });

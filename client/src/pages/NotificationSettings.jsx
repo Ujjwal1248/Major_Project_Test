@@ -217,7 +217,10 @@ function NotificationSettings() {
       const { data } = await action()
       toast.success(data.message)
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Could not queue notification.')
+      const response = error.response
+      const message = response?.data?.message || 'Could not send or queue notification.'
+      const errorCode = response?.data?.errorCode
+      toast.error(errorCode ? `${message} (Error code: ${errorCode})` : message)
     } finally {
       setBusyAction('')
     }

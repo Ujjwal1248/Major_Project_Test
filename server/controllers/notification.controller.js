@@ -395,6 +395,48 @@ const sendTestEmail = async (req, res) => {
     if (!provider.configured && !demo) {
       return res.status(503).json({ success: false, message: 'Email provider is not configured.', errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED' });
     }
+    if (!demo) {
+      const delivered = [];
+      const failed = [];
+      for (const recipient of recipients.rows) {
+        try {
+          await sendEmail({
+            to: recipient.email,
+            subject: `${shop.name} — Orvix notification test`,
+            text: 'This is a test email from your Orvix notification settings. If you received this message, email delivery is working.',
+            html: `<p>This is a test email from <strong>${String(shop.name).replace(/[<>&"]/g, '')}</strong>.</p><p>If you received this message, email delivery is working.</p>`
+          });
+          delivered.push(recipient.email);
+        } catch (error) {
+          const errorCode = String(error.code || 'EMAIL_PROVIDER_ERROR')
+            .replace(/[^A-Z0-9_-]/gi, '')
+            .slice(0, 80);
+          logger.warn('Direct notification test email failed', {
+            shopId: shop.id,
+            recipientCount: recipients.rows.length,
+            errorCode
+          });
+          failed.push({ recipient: recipient.email, errorCode });
+        }
+      }
+      if (failed.length) {
+        return res.status(502).json({
+          success: false,
+          message: failed.length === recipients.rows.length
+            ? 'Test email delivery failed.'
+            : 'Test email delivery failed for one or more recipients.',
+          errorCode: failed[0].errorCode,
+          delivered: delivered.length,
+          failed: failed.length
+        });
+      }
+      return res.json({
+        success: true,
+        sent: delivered.length,
+        simulated: false,
+        message: `Test email sent to ${delivered.length} active recipient${delivered.length === 1 ? '' : 's'}.`
+      });
+    }
     for (const recipient of recipients.rows) {
       await pool.query(
         `INSERT INTO notification_delivery_attempts

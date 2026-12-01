@@ -5,7 +5,9 @@ const {
   getProviderStatus,
   renderDigestEmail,
   renderDigestText,
+  renderDigestTelegram,
   renderNotificationEmail,
+  renderTelegramAlert,
   sendEmail,
   sendTelegramMessage
 } = require('./notification.service');
@@ -652,10 +654,15 @@ const processDelivery = async (attempt) => {
     );
     const shopName = shopResult.rows[0]?.name || 'Orvix';
     sendResult = attempt.channel === 'telegram'
-      ? await sendTelegramMessage({
-        chatId: attempt.recipient_address,
-        text: renderDigestText({ shopName, digest })
-      })
+      ? await (async () => {
+        const rendered = renderDigestTelegram({ shopName, digest });
+        return sendTelegramMessage({
+          chatId: attempt.recipient_address,
+          text: rendered.text,
+          parseMode: 'HTML',
+          replyMarkup: rendered.replyMarkup
+        });
+      })()
       : await sendEmail({
         to: attempt.recipient_address,
         ...renderDigestEmail({ shopName, digest })
@@ -673,10 +680,18 @@ const processDelivery = async (attempt) => {
       event: { ...event, ...(event.metadata || {}) }
     });
     sendResult = attempt.channel === 'telegram'
-      ? await sendTelegramMessage({
-        chatId: attempt.recipient_address,
-        text: message.text
-      })
+      ? await (async () => {
+        const rendered = renderTelegramAlert({
+          shopName: shopResult.rows[0]?.name || 'Orvix',
+          event: { ...event, ...(event.metadata || {}) }
+        });
+        return sendTelegramMessage({
+          chatId: attempt.recipient_address,
+          text: rendered.text,
+          parseMode: 'HTML',
+          replyMarkup: rendered.replyMarkup
+        });
+      })()
       : await sendEmail({ to: attempt.recipient_address, ...message });
   } else {
     const error = new Error('Unknown notification job type.');
@@ -742,6 +757,7 @@ const processDeliveryQueue = async (maximum = 25) => {
         channel: attempt.channel,
         provider: attempt.provider,
         errorCode: code,
+        providerErrorCode: code,
         final
       });
     }

@@ -22,8 +22,17 @@ const logger = winston.createLogger({
   ]
 });
 
-// If not in production, log to console as well with colors
-if (process.env.NODE_ENV !== 'production') {
+// Render and other production hosts need a stdout/stderr console transport
+// to expose application and notification provider errors.
+if (process.env.NODE_ENV === 'production') {
+  logger.add(new winston.transports.Console({
+    format: winston.format.combine(
+      winston.format.timestamp(),
+      winston.format.errors({ stack: true }),
+      winston.format.json()
+    )
+  }));
+} else {
   logger.add(new winston.transports.Console({
     format: winston.format.combine(
       winston.format.colorize(),
