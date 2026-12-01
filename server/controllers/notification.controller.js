@@ -1,7 +1,10 @@
-const crypto = require('node:crypto');
 const pool = require('../db/db');
 const logger = require('../utils/logger');
-const { getProviderStatus, sendEmail } = require('../services/notification.service');
+const {
+  getProviderStatus,
+  listTelegramChats,
+  sendEmail
+} = require('../services/notification.service');
 const { DEFAULT_CATEGORIES, recordEvent } = require('../services/notification-worker');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -307,65 +310,30 @@ const addRecipient = async (req, res) => {
   }
   try {
     const shop = await getShop();
-    const preferences = await getOrCreatePreferences(shop.id);
-    const provider = getProviderStatus();
-    const demo = process.env.NOTIFICATIONS_DEMO_MODE === 'true' || preferences.demo_mode;
-    if (!provider.configured && !demo) {
-      return res.status(503).json({
-        success: false,
-        message: 'Email is not configured on the server. Configure Gmail SMTP or Resend before verifying recipients.',
-        errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED'
-      });
-    }
-    const code = String(crypto.randomInt(10000000, 100000000));
-    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
     const inserted = await pool.query(
       `INSERT INTO notification_recipients
-       (shop_id, email, verification_token_hash, verification_expires_at, verification_attempts, added_by)
-       VALUES ($1, $2, $3, CURRENT_TIMESTAMP + INTERVAL '15 minutes', 0, $4)
+       (shop_id, email, is_verified, verified_at, added_by)
+       VALUES ($1, $2, TRUE, CURRENT_TIMESTAMP, $3)
        ON CONFLICT (shop_id, email) DO UPDATE SET
-         is_verified = FALSE, verified_at = NULL,
-         verification_token_hash = EXCLUDED.verification_token_hash,
-         verification_expires_at = EXCLUDED.verification_expires_at,
-         verification_attempts = 0, added_by = EXCLUDED.added_by
+         is_verified = TRUE,
+         verified_at = COALESCE(notification_recipients.verified_at, CURRENT_TIMESTAMP),
+         verification_token_hash = NULL,
+         verification_expires_at = NULL,
+         verification_attempts = 0,
+         added_by = EXCLUDED.added_by
        WHERE notification_recipients.is_verified = FALSE
-       RETURNING id, email`,
-      [shop.id, email, codeHash, req.user.id]
+       RETURNING id, email, is_verified`,
+      [shop.id, email, req.user.id]
     );
     if (!inserted.rows[0]) {
-      return res.status(409).json({ success: false, message: 'That address is already verified. Remove it first if you need to replace it.' });
-    }
-    if (!demo) {
-      try {
-        await sendEmail({
-          to: email,
-          subject: 'Verify your Orvix notification email',
-          text: `Your Orvix email verification code is ${code}. It expires in 15 minutes.`,
-          html: `<p>Your Orvix email verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p><p>It expires in 15 minutes. If you did not request this, ignore this email.</p>`
-        });
-      } catch (error) {
-        const errorCode = String(error.code || 'EMAIL_PROVIDER_ERROR')
-          .replace(/[^A-Z0-9_-]/gi, '')
-          .slice(0, 80);
-        logger.warn('Notification recipient verification email could not be sent', {
-          provider: provider.provider,
-          errorCode
-        });
-        return res.status(502).json({
-          success: false,
-          message: `Recipient was saved, but the verification email could not be sent (error code: ${errorCode}). Check the email provider configuration and server logs, then retry.`,
-          errorCode
-        });
-      }
+      return res.status(409).json({ success: false, message: 'That recipient address is already active.' });
     }
     return res.status(201).json({
       success: true,
-      message: process.env.NOTIFICATIONS_DEMO_MODE === 'true'
-        ? 'Demo mode is active; email verification was simulated and no recipient was verified.'
-        : 'Verification code sent. Enter the code in notification settings.',
+      message: 'Recipient added and active. Confirm the address is correct and that the recipient agreed to receive alerts.',
       recipientId: inserted.rows[0].id,
-      simulated: demo,
-      ...(demo ? { verification_code: code } : {})
+      email: inserted.rows[0].email,
+      is_verified: inserted.rows[0].is_verified
     });
   } catch (error) {
     if (error.code === '23505') {
@@ -375,71 +343,12 @@ const addRecipient = async (req, res) => {
   }
 };
 
-const verifyRecipient = async (req, res) => {
-  const recipientId = Number(req.params.id);
-  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-  if (!Number.isSafeInteger(recipientId) || recipientId <= 0 || !/^\d{8}$/.test(code)) {
-    return res.status(400).json({ success: false, message: 'A valid recipient and 8-digit verification code are required.' });
-  }
-  const client = await pool.connect();
-  let transactionStarted = false;
+const discoverTelegramChats = async (_req, res) => {
   try {
-    const shop = await getShop();
-    await client.query('BEGIN');
-    transactionStarted = true;
-    const result = await client.query(
-      `SELECT * FROM notification_recipients
-       WHERE id = $1 AND shop_id = $2 FOR UPDATE`,
-      [recipientId, shop.id]
-    );
-    const recipient = result.rows[0];
-    if (!recipient) {
-      await client.query('ROLLBACK');
-      transactionStarted = false;
-      return res.status(404).json({ success: false, message: 'Recipient not found.' });
-    }
-    if (recipient.is_verified) {
-      await client.query('COMMIT');
-      transactionStarted = false;
-      return res.json({ success: true, message: 'Recipient is already verified.' });
-    }
-    if (Number(recipient.verification_attempts) >= 5) {
-      await client.query('COMMIT');
-      transactionStarted = false;
-      return res.status(429).json({ success: false, message: 'Verification attempt limit reached. Remove and add this address again.' });
-    }
-    if (!recipient.verification_expires_at || new Date(recipient.verification_expires_at) < new Date()) {
-      await client.query('COMMIT');
-      transactionStarted = false;
-      return res.status(400).json({ success: false, message: 'Verification code expired. Request a new code.' });
-    }
-    const supplied = Buffer.from(crypto.createHash('sha256').update(code).digest('hex'));
-    const expected = Buffer.from(recipient.verification_token_hash || '');
-    const matches = supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
-    if (!matches) {
-      await client.query(
-        'UPDATE notification_recipients SET verification_attempts = verification_attempts + 1 WHERE id = $1 AND shop_id = $2',
-        [recipientId, shop.id]
-      );
-      await client.query('COMMIT');
-      transactionStarted = false;
-      return res.status(400).json({ success: false, message: 'Verification code is incorrect.' });
-    }
-    await client.query(
-      `UPDATE notification_recipients
-       SET is_verified = TRUE, verified_at = CURRENT_TIMESTAMP,
-           verification_token_hash = NULL, verification_expires_at = NULL
-       WHERE id = $1 AND shop_id = $2`,
-      [recipientId, shop.id]
-    );
-    await client.query('COMMIT');
-    transactionStarted = false;
-    return res.json({ success: true, message: 'Recipient email verified.' });
+    const chats = await listTelegramChats();
+    return res.json({ success: true, chats });
   } catch (error) {
-    if (transactionStarted) await client.query('ROLLBACK');
-    return errorResponse(res, error, 'Could not verify recipient');
-  } finally {
-    client.release();
+    return errorResponse(res, error, 'Could not find Telegram chats');
   }
 };
 
@@ -479,7 +388,7 @@ const sendTestEmail = async (req, res) => {
       [shop.id]
     );
     if (!recipients.rows.length) {
-      return res.status(409).json({ success: false, message: 'Add and verify at least one recipient first.' });
+      return res.status(409).json({ success: false, message: 'Add at least one active email recipient first.' });
     }
     const provider = getProviderStatus();
     const demo = settings.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true';
@@ -505,7 +414,7 @@ const sendTestEmail = async (req, res) => {
       success: true,
       queued: recipients.rows.length,
       simulated: demo,
-      message: demo ? 'Test email simulated; no email was sent.' : 'Test email queued for verified recipients.'
+      message: demo ? 'Test email simulated; no email was sent.' : 'Test email queued for active recipients.'
     });
   } catch (error) {
     return errorResponse(res, error, 'Could not queue test email');
@@ -569,7 +478,7 @@ const sendDailyReportNow = async (req, res) => {
     if (!emailRecipients.rows.length && !telegramReady) {
       return res.status(409).json({
         success: false,
-        message: 'Enable a channel and configure its verified/opted-in recipient first.'
+        message: 'Enable a channel and configure an active email recipient or opted-in Telegram chat first.'
       });
     }
     const provider = getProviderStatus();
@@ -844,7 +753,7 @@ const retryDelivery = async (req, res) => {
     );
     return result.rows[0]
       ? res.status(202).json({ success: true, message: 'Failed notification queued for retry.' })
-      : res.status(404).json({ success: false, message: 'Failed delivery not found or recipient is no longer verified.' });
+      : res.status(404).json({ success: false, message: 'Failed delivery not found or recipient is no longer active.' });
   } catch (error) {
     return errorResponse(res, error, 'Could not retry delivery');
   }
@@ -940,6 +849,7 @@ const purchaseOrderStatusChanged = async ({ orderId, oldStatus, newStatus, userI
 module.exports = {
   acknowledge,
   addRecipient,
+  discoverTelegramChats,
   exportCsv,
   getDeliveryHistory,
   getSettings,
@@ -955,6 +865,5 @@ module.exports = {
   sendTestEmail,
   sendTestTelegram,
   snooze,
-  updateSettings,
-  verifyRecipient
+  updateSettings
 };

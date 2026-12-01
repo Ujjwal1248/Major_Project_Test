@@ -269,7 +269,11 @@ Password. Set `EMAIL_PROVIDER=gmail`, `SMTP_HOST=smtp.gmail.com`,
 `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS` (the App
 Password), `SMTP_FROM`, and `FRONTEND_URL` in the API environment. Gmail
 quotas/rate limits apply. A provider acceptance is recorded as **sent**; it
-does not prove inbox delivery.
+does not prove inbox delivery. Adding a recipient no longer sends an SMTP
+verification message, so this avoids blocking recipient setup when Render
+cannot reach Gmail SMTP. It does not repair delivery: if a test email still
+times out, resolve outbound SMTP connectivity or deliberately configure an
+alternative provider after reviewing its limits.
 
 Resend is optional: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and
 `RESEND_FROM_EMAIL` only if you choose it and have verified its sender.
@@ -279,16 +283,18 @@ Telegram is optional and disabled by default. To enable it, create a bot with
 bot. Enter that account's numeric chat ID in Notification Settings and
 explicitly opt in. Standard Telegram bot messages have no per-message fee;
 Telegram rate limits and normal network/data charges apply. Keep the token
-server-side. Run `npm run --prefix server telegram:chat-ids` in a local
-terminal where the server token is configured to list pending chat IDs; the
-helper prints IDs only. Orvix no longer sends through WhatsApp Cloud API; the
+server-side. After sending `/start`, use **Find my chats** in Notification
+Settings to discover chat IDs without exposing the token to the browser. The
+`npm run --prefix server telegram:chat-ids` command remains a local fallback.
+Orvix no longer sends through WhatsApp Cloud API; the
 manual WhatsApp action still opens a prefilled `wa.me` link for the owner to
 send.
 
 The startup migrations apply `006_notification_system.sql` and
-`007_telegram_notifications.sql`. The forward migration removes WhatsApp
-Cloud API settings and cancels pending WhatsApp attempts while keeping
-historical delivery records.
+`007_telegram_notifications.sql`, followed by `008_owner_added_email_recipients.sql`.
+The forward migrations remove WhatsApp Cloud API settings, cancel pending
+WhatsApp attempts while keeping historical delivery records, and activate
+existing owner-added email recipients without sending verification emails.
 
 The API runs the persistent notification worker inline by default, supporting
 this single-service demo. If the platform offers a dedicated worker, run
@@ -297,7 +303,8 @@ this single-service demo. If the platform offers a dedicated worker, run
 against the same database and set `NOTIFICATIONS_INLINE_WORKER_ENABLED=false`
 on the API. Database claims are idempotent across worker instances. Check
 `/health/notifications` for the worker heartbeat. Notification preferences are
-admin-only; the owner can add and verify recipients, configure digest
+admin-only; the owner can add and remove recipients without email verification,
+configure digest
 sections/timezone and alert delivery modes, run a test email, and queue a
 daily report or Telegram test.
 

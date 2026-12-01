@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { AlertTriangle, BellRing, Check, Loader2, Mail, MessageCircle, Plus, Save, Send, Trash2 } from 'lucide-react'
+import { AlertTriangle, BellRing, Loader2, Mail, MessageCircle, Plus, Save, Send, Trash2 } from 'lucide-react'
 import {
   addNotificationRecipient,
+  getTelegramChats,
   getNotificationSettings,
   removeNotificationRecipient,
   saveNotificationSettings,
   sendDailyReportNow,
   sendNotificationTestEmail,
-  sendNotificationTestTelegram,
-  verifyNotificationRecipient
+  sendNotificationTestTelegram
 } from '../api/notificationService'
 import { useToast } from '../components/Toast'
 
@@ -80,8 +80,7 @@ function NotificationSettings() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [recipientEmail, setRecipientEmail] = useState('')
-  const [pendingRecipient, setPendingRecipient] = useState(null)
-  const [verificationCode, setVerificationCode] = useState('')
+  const [telegramChats, setTelegramChats] = useState([])
   const [busyAction, setBusyAction] = useState('')
   const [telegramOptIn, setTelegramOptIn] = useState(false)
 
@@ -164,11 +163,7 @@ function NotificationSettings() {
     setBusyAction('recipient')
     try {
       const { data } = await addNotificationRecipient(recipientEmail)
-      setPendingRecipient(data)
       setRecipientEmail('')
-      if (data.verification_code) {
-        setVerificationCode(data.verification_code)
-      }
       toast.success(data.message)
       await loadSettings()
     } catch (error) {
@@ -180,24 +175,24 @@ function NotificationSettings() {
       toast.error(errorCode && !message.includes(errorCode)
         ? `${message} (Error code: ${errorCode})`
         : message)
-      if (response?.status === 502) await loadSettings()
     } finally {
       setBusyAction('')
     }
   }
 
-  const verifyRecipient = async (event) => {
-    event.preventDefault()
-    if (!pendingRecipient?.recipientId) return
-    setBusyAction('verify')
+  const discoverTelegramChats = async () => {
+    setBusyAction('telegram-chats')
     try {
-      const { data } = await verifyNotificationRecipient(pendingRecipient.recipientId, verificationCode)
-      toast.success(data.message)
-      setPendingRecipient(null)
-      setVerificationCode('')
-      await loadSettings()
+      const { data } = await getTelegramChats()
+      const chats = data.chats || []
+      setTelegramChats(chats)
+      toast.success(chats.length
+        ? `Found ${chats.length} Telegram chat${chats.length === 1 ? '' : 's'}.`
+        : 'No recent chats found. Send /start to your bot, then try again.')
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Could not verify recipient.')
+      const message = error.response?.data?.message || 'Could not find Telegram chats.'
+      const code = error.response?.data?.errorCode
+      toast.error(code ? `${message} (${code})` : message)
     } finally {
       setBusyAction('')
     }
@@ -208,7 +203,6 @@ function NotificationSettings() {
     try {
       await removeNotificationRecipient(recipient.id)
       setRecipients((current) => current.filter((entry) => entry.id !== recipient.id))
-      if (pendingRecipient?.recipientId === recipient.id) setPendingRecipient(null)
       toast.success('Recipient removed.')
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not remove recipient.')
@@ -246,6 +240,9 @@ function NotificationSettings() {
   const labelClass = 'block text-sm font-medium text-slate-700 dark:text-slate-200'
   const inputClass = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
   const cardClass = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900 md:p-6'
+  const hasEmailRecipient = recipients.some((recipient) => recipient.is_verified)
+  const hasDailyReportChannel = (settings.email_enabled && hasEmailRecipient)
+    || (settings.telegram_enabled && settings.telegram_chat_id && telegramOptIn)
 
   if (loading) {
     return <div className="flex min-h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Loading notification settings…</div>
@@ -267,8 +264,8 @@ function NotificationSettings() {
         <div className="mb-5 flex items-center gap-3">
           <Mail className="text-primary-600" size={20} />
           <div>
-            <h2 className="font-semibold text-slate-900 dark:text-slate-100">Verified email recipients</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Email alerts are only sent to addresses you explicitly add and verify.</p>
+            <h2 className="font-semibold text-slate-900 dark:text-slate-100">Email recipients</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Only addresses explicitly added by an admin receive email alerts. No verification email is required.</p>
           </div>
         </div>
         <label className="mb-4 flex items-start gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
@@ -281,7 +278,7 @@ function NotificationSettings() {
               <div>
                 <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{recipient.email}</p>
                 <p className={`mt-0.5 text-xs ${recipient.is_verified ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                  {recipient.is_verified ? 'Verified' : 'Verification pending'}
+                  {recipient.is_verified ? 'Active · added by admin' : 'Inactive'}
                 </p>
               </div>
               <button onClick={() => remove(recipient)} disabled={busyAction === `remove-${recipient.id}`} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:hover:bg-rose-900/20">
@@ -293,18 +290,10 @@ function NotificationSettings() {
         <form onSubmit={addRecipient} className="flex flex-col gap-2 sm:flex-row">
           <input type="email" required maxLength={254} value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} placeholder="owner@example.com" className={inputClass} aria-label="New notification recipient email" />
           <button type="submit" disabled={busyAction === 'recipient'} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60">
-            {busyAction === 'recipient' ? <Loader2 className="animate-spin" size={16} /> : <Plus size={16} />}Add and verify
+          {busyAction === 'recipient' ? <Loader2 className="animate-spin" size={16} /> : <Plus size={16} />}Add recipient
           </button>
         </form>
-        {pendingRecipient && (
-          <form onSubmit={verifyRecipient} className="mt-4 rounded-xl border border-primary-200 bg-primary-50 p-4 dark:border-primary-900 dark:bg-primary-950/30">
-            <label className={labelClass} htmlFor="verification-code">Enter the 8-digit code sent to the recipient</label>
-            <div className="mt-2 flex gap-2">
-              <input id="verification-code" required inputMode="numeric" pattern="[0-9]{8}" maxLength={8} value={verificationCode} onChange={(event) => setVerificationCode(event.target.value)} className={inputClass} />
-              <button className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-slate-900" disabled={busyAction === 'verify'}><Check size={16} />Verify</button>
-            </div>
-          </form>
-        )}
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Adding an address activates it immediately and sends no verification email. Admins must confirm its spelling and obtain permission. Use “Send test email” to check actual email delivery.</p>
         {provider?.email && (
           <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
             <span className={`rounded-full px-2.5 py-1 font-semibold ${provider.email.configured ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}`}>
@@ -315,8 +304,8 @@ function NotificationSettings() {
           </div>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" disabled={busyAction === 'test' || (!provider?.email?.configured && !settings.demo_mode && !provider?.demoModeForced)} onClick={() => runAction('test', sendNotificationTestEmail)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><Send size={15} />Send test email</button>
-          <button type="button" disabled={busyAction === 'report' || !recipients.some((recipient) => recipient.is_verified)} onClick={() => runAction('report', sendDailyReportNow)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><BellRing size={15} />Send daily report now</button>
+          <button type="button" disabled={busyAction === 'test' || !hasEmailRecipient || (!provider?.email?.configured && !settings.demo_mode && !provider?.demoModeForced)} onClick={() => runAction('test', sendNotificationTestEmail)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><Send size={15} />Send test email</button>
+          <button type="button" disabled={busyAction === 'report' || !hasDailyReportChannel} onClick={() => runAction('report', sendDailyReportNow)} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"><BellRing size={15} />Send daily report now</button>
         </div>
       </section>
 
@@ -325,12 +314,12 @@ function NotificationSettings() {
           <BellRing className="text-primary-600" size={20} />
           <div>
             <h2 className="font-semibold text-slate-900 dark:text-slate-100">Daily stock digest</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">One consolidated email at the configured local time.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">One consolidated report at the configured local time, delivered through enabled channels.</p>
           </div>
         </div>
         <label className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200">
           <input type="checkbox" checked={settings.daily_report_enabled} onChange={(event) => setField('daily_report_enabled', event.target.checked)} className="mt-1 accent-primary-600" />
-          Enable scheduled daily report (requires email enabled and a verified recipient)
+          Enable scheduled daily report (requires an enabled channel with an active recipient)
         </label>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <label className={labelClass}>Delivery time
@@ -418,8 +407,32 @@ function NotificationSettings() {
           <MessageCircle className="text-emerald-600" size={20} />
           <div>
             <h2 className="font-semibold text-slate-900 dark:text-slate-100">Telegram bot notifications (optional)</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Free bot messaging, disabled until both the server token and your explicit opt-in are configured.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Optional standard Telegram Bot API messaging. It stays off until configured and explicitly enabled.</p>
           </div>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={`${labelClass} min-w-56 flex-1`}>Choose a chat
+            <select
+              value={telegramChats.some((chat) => chat.chatId === settings.telegram_chat_id) ? settings.telegram_chat_id : ''}
+              onChange={(event) => {
+                setField('telegram_chat_id', event.target.value)
+                setField('telegram_enabled', false)
+                setTelegramOptIn(false)
+              }}
+              className={inputClass}
+            >
+              <option value="">Select a chat discovered by Telegram</option>
+              {telegramChats.map((chat) => <option key={chat.chatId} value={chat.chatId}>{chat.label} · {chat.chatId}</option>)}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={discoverTelegramChats}
+            disabled={busyAction === 'telegram-chats' || !provider?.telegram?.configured}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200"
+          >
+            {busyAction === 'telegram-chats' ? <Loader2 size={15} className="animate-spin" /> : <MessageCircle size={15} />}Find my chats
+          </button>
         </div>
         <label className={labelClass}>Telegram chat ID
           <input type="text" inputMode="numeric" value={settings.telegram_chat_id} onChange={(event) => { setField('telegram_chat_id', event.target.value); setTelegramOptIn(false); setField('telegram_enabled', false) }} placeholder="For example, 123456789" className={inputClass} />
@@ -441,7 +454,7 @@ function NotificationSettings() {
         <button type="button" onClick={() => runAction('test-telegram', sendNotificationTestTelegram)} disabled={busyAction === 'test-telegram' || !settings.telegram_chat_id || !telegramOptIn} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200">
           {busyAction === 'test-telegram' ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}Send test Telegram message
         </button>
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Create a bot with Telegram’s @BotFather, set TELEGRAM_ENABLED=true and TELEGRAM_BOT_TOKEN on the server, send /start to your bot, then run npm run --prefix server telegram:chat-ids in a terminal where the server token is configured. The command prints chat IDs only. Never paste the bot token into this page.</p>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Setup: create a bot with Telegram’s @BotFather; set TELEGRAM_ENABLED=true and TELEGRAM_BOT_TOKEN in your server environment; open that bot in Telegram and send /start; then select Find my chats. Only chat IDs and safe labels are returned to this page—the bot token and message contents stay on the server. If discovery is unavailable (for example, an existing webhook prevents getUpdates), you can still enter the numeric chat ID manually.</p>
         <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
           <input type="checkbox" checked={settings.demo_mode} disabled={provider?.demoModeForced} onChange={(event) => setField('demo_mode', event.target.checked)} className="mt-1 accent-primary-600" />
           Demo mode: simulate notification delivery without sending any real message
@@ -453,9 +466,9 @@ function NotificationSettings() {
         <div className="mt-3 space-y-3 text-sm leading-6 text-slate-600 dark:text-slate-400">
           <p><strong className="text-slate-800 dark:text-slate-200">Gmail (free-first):</strong> enable 2-Step Verification on the mailbox, create a Google App Password, then set server-only SMTP_HOST=smtp.gmail.com, SMTP_PORT=465, SMTP_SECURE=true, SMTP_USER, SMTP_PASS, and SMTP_FROM. Never use your normal Gmail password or expose these values to the browser.</p>
           <p><strong className="text-slate-800 dark:text-slate-200">Resend (optional):</strong> set EMAIL_PROVIDER=resend, RESEND_API_KEY and RESEND_FROM_EMAIL on the API. Verify the sender domain/address in Resend and confirm the account's current free-tier limits.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Telegram (optional):</strong> create a bot with @BotFather, store TELEGRAM_BOT_TOKEN in server secrets, set TELEGRAM_ENABLED=true, then send /start from the receiving account and enter its numeric chat ID. Bot tokens stay server-side; standard bot messages have no per-message fee, but Telegram rate limits apply.</p>
+          <p><strong className="text-slate-800 dark:text-slate-200">Telegram (optional):</strong> create a bot with @BotFather, store TELEGRAM_BOT_TOKEN in server secrets, set TELEGRAM_ENABLED=true, then send /start from the receiving account and use Find my chats above. Bot tokens stay server-side; standard bot messages have no per-message fee, but Telegram rate limits apply.</p>
           <p><strong className="text-slate-800 dark:text-slate-200">Manual WhatsApp:</strong> the Notification Center can still open a prefilled wa.me message for you to review and send yourself; Orvix does not use a WhatsApp API.</p>
-          <p><strong className="text-slate-800 dark:text-slate-200">Troubleshooting:</strong> confirm server env values, provider sender verification, Gmail App Password status, verified recipient state, and worker health at /health/notifications. Delivery status “sent” means the provider accepted the request, not that the email or Telegram recipient received/read it.</p>
+          <p><strong className="text-slate-800 dark:text-slate-200">Troubleshooting:</strong> confirm server env values, provider sender configuration, Gmail App Password status, admin-added recipient address, and worker health at /health/notifications. “Configured” means credentials are present, not that the server can reach SMTP; an ETIMEDOUT still requires resolving provider/network connectivity. Adding a recipient does not test email delivery. Delivery status “sent” means the provider accepted the request, not that the email or Telegram recipient received/read it.</p>
         </div>
       </section>
 

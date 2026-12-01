@@ -1,7 +1,6 @@
 const assert = require('node:assert/strict');
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
 const test = require('node:test');
 const pool = require('../db/db');
 const notificationRoutes = require('../routes/notification.routes');
@@ -9,10 +8,10 @@ const { createNotification } = require('../utils/notification.helper');
 const {
   acknowledge,
   addRecipient,
+  discoverTelegramChats,
   retryDelivery,
   snooze,
-  updateSettings,
-  verifyRecipient
+  updateSettings
 } = require('../controllers/notification.controller');
 const {
   formatLocalDateTime,
@@ -23,6 +22,7 @@ const {
 const {
   getProviderStatus,
   buildDailyDigest,
+  listTelegramChats,
   renderDigestEmail,
   renderDigestText,
   renderNotificationEmail,
@@ -120,6 +120,77 @@ test('Telegram event alerts queue only for an explicitly opted-in chat', async (
     assert.equal(insertedAttempts[0].values[3], '123456789');
   } finally {
     pool.query = originalQuery;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('Telegram chat discovery returns deduplicated chat metadata without message content', async () => {
+  const originalFetch = global.fetch;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+  global.fetch = async (url) => {
+    assert.match(url, /\/getUpdates$/);
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        result: [
+          { message: { text: 'private message', chat: { id: 123, first_name: 'Shop Owner', type: 'private' } } },
+          { message: { text: 'another secret', chat: { id: 123, first_name: 'Shop Owner', type: 'private' } } },
+          { message: { text: 'group content', chat: { id: -45, title: 'Inventory Team', type: 'group' } } }
+        ]
+      })
+    };
+  };
+  try {
+    const chats = await listTelegramChats();
+    assert.deepEqual(chats, [
+      { chatId: '123', label: 'Shop Owner' },
+      { chatId: '-45', label: 'Inventory Team' }
+    ]);
+
+    const response = await invoke(discoverTelegramChats, {});
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body.chats, chats);
+    assert.doesNotMatch(JSON.stringify(response.body), /private message|another secret|group content|test-token/);
+  } finally {
+    global.fetch = originalFetch;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
+test('Telegram chat discovery reports missing configuration and provider errors safely', async () => {
+  const originalFetch = global.fetch;
+  const oldEnvironment = saveEnvironment(['TELEGRAM_ENABLED', 'TELEGRAM_BOT_TOKEN']);
+  delete process.env.TELEGRAM_ENABLED;
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  try {
+    await assert.rejects(listTelegramChats, { code: 'TELEGRAM_PROVIDER_NOT_CONFIGURED' });
+
+    process.env.TELEGRAM_ENABLED = 'true';
+    process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+    global.fetch = async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ ok: false, error_code: 409, description: 'private provider detail' })
+    });
+    await assert.rejects(listTelegramChats, (error) => {
+      assert.equal(error.statusCode, 502);
+      assert.equal(error.code, 'TELEGRAM_HTTP_409');
+      assert.doesNotMatch(error.message, /private provider detail|test-token/);
+      return true;
+    });
+
+    global.fetch = async () => { throw new Error('request failed for bot token test-token'); };
+    await assert.rejects(listTelegramChats, (error) => {
+      assert.equal(error.statusCode, 502);
+      assert.equal(error.code, 'TELEGRAM_NETWORK_ERROR');
+      assert.doesNotMatch(error.message, /test-token/);
+      return true;
+    });
+  } finally {
+    global.fetch = originalFetch;
     restoreEnvironment(oldEnvironment);
   }
 });
@@ -275,137 +346,60 @@ test('Telegram daily digest text includes enabled stock, expiry, and purchasing 
   assert.match(text, /Estimated stock value: 10\.00/);
 });
 
-test('demo recipient verification is simulated and still requires the emailed code', async () => {
+test('adding an email recipient activates it immediately without provider credentials', async () => {
   const originalQuery = pool.query;
-  const originalConnect = pool.connect;
-  const oldEnvironment = saveEnvironment([
-    'NOTIFICATIONS_DEMO_MODE',
-    'EMAIL_PROVIDER',
-    'SMTP_USER',
-    'SMTP_PASS'
-  ]);
-  process.env.NOTIFICATIONS_DEMO_MODE = 'false';
+  const oldEnvironment = saveEnvironment(['EMAIL_PROVIDER', 'SMTP_USER', 'SMTP_PASS']);
   process.env.EMAIL_PROVIDER = 'gmail';
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
 
-  let recipient;
-  let sendAttempts = 0;
+  let inserted;
+  let duplicateActive = false;
   pool.query = async (sql, values = []) => {
     if (sql.includes('SELECT id, name FROM shop_details')) {
       return { rows: [{ id: 7, name: 'Test Shop' }] };
     }
-    if (sql.includes('INSERT INTO notification_preferences')) return { rows: [] };
-    if (sql.includes('SELECT * FROM notification_preferences')) {
-      return { rows: [{ demo_mode: true }] };
-    }
     if (sql.includes('INSERT INTO notification_recipients')) {
-      recipient = {
+      assert.match(sql, /VALUES \(\$1, \$2, TRUE, CURRENT_TIMESTAMP, \$3\)/);
+      if (duplicateActive) return { rows: [] };
+      inserted = {
         id: 19,
         shop_id: values[0],
         email: values[1],
-        verification_token_hash: values[2],
-        verification_attempts: 0,
-        verification_expires_at: new Date(Date.now() + 60_000),
-        is_verified: false
+        added_by: values[2],
+        is_verified: true
       };
-      return { rows: [{ id: recipient.id, email: recipient.email }] };
-    }
-    sendAttempts += 1;
-    throw new Error(`Unexpected database query: ${sql}`);
-  };
-  pool.connect = async () => ({
-    query: async (sql, values = []) => {
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      if (sql.includes('SELECT * FROM notification_recipients')) {
-        assert.deepEqual(values, [recipient.id, 7]);
-        return { rows: [recipient] };
-      }
-      if (sql.includes('SET is_verified = TRUE')) {
-        recipient.is_verified = true;
-        return { rows: [] };
-      }
-      throw new Error(`Unexpected client query: ${sql}`);
-    },
-    release() {}
-  });
-
-  try {
-    const added = await invoke(addRecipient, {
-      body: { email: ' Owner@Example.com ' },
-      user: { id: 3 }
-    });
-    assert.equal(added.statusCode, 201);
-    assert.equal(added.body.simulated, true);
-    assert.equal(added.body.verification_code.length, 8);
-    assert.equal(recipient.email, 'owner@example.com');
-    assert.equal(recipient.is_verified, false);
-
-    const verified = await invoke(verifyRecipient, {
-      params: { id: String(recipient.id) },
-      body: { code: added.body.verification_code }
-    });
-    assert.equal(verified.statusCode, 200);
-    assert.equal(recipient.is_verified, true);
-    assert.equal(sendAttempts, 0);
-  } finally {
-    pool.query = originalQuery;
-    pool.connect = originalConnect;
-    restoreEnvironment(oldEnvironment);
-  }
-});
-
-test('verification-email provider failures return a safe retry hint', async () => {
-  const originalQuery = pool.query;
-  const originalCreateTransport = nodemailer.createTransport;
-  const oldEnvironment = saveEnvironment([
-    'NOTIFICATIONS_DEMO_MODE',
-    'EMAIL_PROVIDER',
-    'SMTP_USER',
-    'SMTP_PASS'
-  ]);
-  process.env.NOTIFICATIONS_DEMO_MODE = 'false';
-  process.env.EMAIL_PROVIDER = 'gmail';
-  process.env.SMTP_USER = 'sender@example.com';
-  process.env.SMTP_PASS = 'test-app-password';
-  let recipientSaved = false;
-  pool.query = async (sql, values = []) => {
-    if (sql.includes('SELECT id, name FROM shop_details')) {
-      return { rows: [{ id: 7, name: 'Test Shop' }] };
-    }
-    if (sql.includes('INSERT INTO notification_preferences')) return { rows: [] };
-    if (sql.includes('SELECT * FROM notification_preferences')) {
-      return { rows: [{ demo_mode: false }] };
-    }
-    if (sql.includes('INSERT INTO notification_recipients')) {
-      recipientSaved = true;
-      return { rows: [{ id: 19, email: values[1] }] };
+      return { rows: [inserted] };
     }
     throw new Error(`Unexpected query: ${sql}`);
   };
-  nodemailer.createTransport = () => ({
-    sendMail: async () => {
-      throw Object.assign(new Error('sensitive provider detail'), { code: 'EAUTH' });
-    }
-  });
+
   try {
     const response = await invoke(addRecipient, {
+      body: { email: ' Owner@Example.com ' },
+      user: { id: 3 }
+    });
+    assert.equal(response.statusCode, 201);
+    assert.equal(inserted.email, 'owner@example.com');
+    assert.equal(inserted.is_verified, true);
+    assert.equal(inserted.added_by, 3);
+    assert.equal(response.body.is_verified, true);
+    assert.equal('verification_code' in response.body, false);
+
+    duplicateActive = true;
+    const duplicate = await invoke(addRecipient, {
       body: { email: 'owner@example.com' },
       user: { id: 3 }
     });
-    assert.equal(recipientSaved, true);
-    assert.equal(response.statusCode, 502);
-    assert.equal(response.body.errorCode, 'EAUTH');
-    assert.match(response.body.message, /recipient was saved.*retry/i);
-    assert.doesNotMatch(JSON.stringify(response.body), /sensitive provider detail|test-app-password/);
+    assert.equal(duplicate.statusCode, 409);
+    assert.match(duplicate.body.message, /already active/i);
   } finally {
     pool.query = originalQuery;
-    nodemailer.createTransport = originalCreateTransport;
     restoreEnvironment(oldEnvironment);
   }
 });
 
-test('instant event delivery queues only verified recipients', async () => {
+test('instant event delivery queues only active recipients', async () => {
   const originalQuery = pool.query;
   const insertedAttempts = [];
   const event = {

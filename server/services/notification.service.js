@@ -127,6 +127,58 @@ const sendTelegramMessage = async ({ chatId, text }) => {
   };
 };
 
+const listTelegramChats = async () => {
+  const config = getProviderStatus();
+  if (!config.telegramConfigured) {
+    const error = new Error('Telegram Bot API is not enabled and configured.');
+    error.statusCode = 503;
+    error.code = 'TELEGRAM_PROVIDER_NOT_CONFIGURED';
+    throw error;
+  }
+
+  let response;
+  try {
+    response = await fetch(
+      `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`,
+      { signal: AbortSignal.timeout(15000) }
+    );
+  } catch {
+    const error = new Error('Telegram Bot API could not be reached.');
+    error.statusCode = 502;
+    error.code = 'TELEGRAM_NETWORK_ERROR';
+    throw error;
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok) {
+    const statusCode = Number.isSafeInteger(data.error_code) ? data.error_code : response.status;
+    const error = new Error('Telegram Bot API could not retrieve recent chats.');
+    error.statusCode = 502;
+    error.code = `TELEGRAM_HTTP_${statusCode}`;
+    throw error;
+  }
+
+  const chats = new Map();
+  for (const update of (Array.isArray(data.result) ? data.result : [])) {
+    if (!update || typeof update !== 'object') continue;
+    const chat = update.message?.chat
+      || update.edited_message?.chat
+      || update.channel_post?.chat
+      || update.callback_query?.message?.chat;
+    if (!chat || !Number.isSafeInteger(chat.id)) continue;
+
+    const label = String(
+      chat.title
+      || [chat.first_name, chat.last_name].filter(Boolean).join(' ')
+      || (chat.username ? `@${chat.username}` : `Telegram ${chat.type || 'chat'}`)
+    )
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim()
+      .slice(0, 100) || 'Telegram chat';
+    chats.set(String(chat.id), { chatId: String(chat.id), label });
+  }
+  return [...chats.values()];
+};
+
 const notificationUrl = (event) => {
   const origin = getFrontendUrl();
   if (!origin) return null;
@@ -356,6 +408,7 @@ module.exports = {
   escapeHtml,
   getFrontendUrl,
   getProviderStatus,
+  listTelegramChats,
   renderDigestEmail,
   renderDigestText,
   renderNotificationEmail,

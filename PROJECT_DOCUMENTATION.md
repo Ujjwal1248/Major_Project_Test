@@ -229,7 +229,7 @@ initializers:
 | `invoices`, `invoice_items` | Header totals/payment/notes and line items; invoice items reference products and invoice headers. |
 | `loyalty_programs`, `low_stock_alerts` | Additional tables in the shop/customer SQL patch; alert routes read and acknowledge low-stock records. |
 | `notifications` | Role-scoped messages and read state; migration `001_create_notifications.sql` also defines it. |
-| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, verified email recipients, owner-confirmed Telegram opt-in, quiet hours, reminders and demo mode. |
+| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, admin-added active email recipients, owner-confirmed Telegram opt-in, quiet hours, reminders and demo mode. |
 | `notification_events`, `notification_delivery_attempts` | Deduplicated alert history/action state and provider-specific queued/retrying/sent/failed/simulated delivery attempts. Provider acceptance is not confirmed delivery. |
 | `notification_digest_runs`, `notification_worker_heartbeat` | Idempotent per-shop/local-date digest scheduling and notification worker liveness. |
 | `audit_logs` | User, action, table/record, JSON snapshots and request metadata; schema is in `schema_audit.sql`. |
@@ -293,7 +293,7 @@ payload schemas and response examples are available through Swagger at
 | `/competitive-pricing` | Search actor prices and update a product price | Staff/admin. |
 | `/occasions` | Event CRUD and occasion forecast | Admin. |
 | `/shop` | Shop details, customer CRUD/search/frequent customers/details | Shop-details GET is public; write and customer routes staff/admin. |
-| `/notifications` | Notification Center, actions, CSV and delivery history; settings, recipient verification, test and digest controls | Admin/staff use events; admins only manage settings/recipients and queue test/report messages. |
+| `/notifications` | Notification Center, actions, CSV and delivery history; settings, recipient management, Telegram chat discovery, test and digest controls | Admin/staff use events; admins only manage settings/recipients and queue test/report messages. |
 | `/audit-logs` | View, summarize and clean audit records | Admin. |
 
 Additional server endpoints include `/` (health message), `/health/db`,
@@ -515,7 +515,8 @@ and [client/src/pages/BusinessAssistant.jsx](client/src/pages/BusinessAssistant.
 - The Notification Center stores shop-level events with stable deduplication
   keys, priority/status/read/acknowledgement/snooze state, search and date
   filters, safe delivery error codes, retries, history and CSV export. Admins
-  manage settings/verified recipients; admin/staff use the inbox and bell.
+  manage settings and explicitly added recipients (without email verification);
+  admin/staff use the inbox and bell.
 - Daily digests use existing replenishment recommendations, sales,
   inventory-batch expiry and purchasing data. Default low-stock/overstock
   delivery is daily; critical stock and supplier exceptions can be instant.
@@ -713,10 +714,11 @@ psql -h <db-host> -p <db-port> -U <db-user> -d <db-name> -f server/db/add-shop-a
 ```
 
 Apply `server/db/schema_audit.sql` if audit logs are needed. The API applies
-migrations 003–007 after the base schema exists; startup-created tables are
+migrations 003–008 after the base schema exists; startup-created tables are
 not a replacement for `schema.sql` and `add-shop-and-customers.sql`.
-Notification email requires a verified recipient. Configure Gmail SMTP with
-an App Password and production `FRONTEND_URL` on the server; Resend and
+Notification email requires an admin-added recipient. Recipients become
+active immediately, so admins must confirm the address and permission.
+Configure Gmail SMTP with an App Password and production `FRONTEND_URL` on the server; Resend and
 Telegram are optional. The API runs the persistent notification
 worker inline by default; a dedicated worker can run
 `npm run notifications:worker` from `server/` (or with `--prefix server` from
@@ -772,12 +774,12 @@ review the generated configuration before use.
 - ML: from `ml-service`, `python -m unittest test_forecasting.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
-On 2026-12-01, after the Telegram replacement, the backend suite passed 95
+On 2026-12-01, after the recipient and Telegram setup updates, the backend suite passed 96
 tests, client ESLint passed, and the Vite production build completed
 successfully. Notification-focused
-coverage includes recipient verification in simulated mode,
-verified-recipient-only queueing, Telegram opt-in and delivery gating, digest
-text, timezone conversion, deduplication, retry backoff, demo-mode behavior,
+coverage includes immediate owner-added recipient activation,
+active-recipient-only queueing, Telegram chat discovery, opt-in and delivery
+gating, digest text, timezone conversion, deduplication, retry backoff, demo-mode behavior,
 admin-only settings, and shop-scoped actions. Inventory workflow tests mock
 database calls and do not replace PostgreSQL-backed concurrency/rollback
 tests. The ML forecast suite last passed 11 tests using `ml-service/venv`;

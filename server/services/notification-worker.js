@@ -434,7 +434,7 @@ const queueDailyDigest = async (shop, preferences, localDate, kind = 'daily_dige
     && (getProviderStatus().telegramConfigured || isDemo);
   const total = recipients.rows.length + (telegramReady ? 1 : 0);
   if (!total) {
-    return { queued: 0, skipped: 'No verified recipients are configured.' };
+    return { queued: 0, skipped: 'No active email or opted-in Telegram recipients are configured.' };
   }
   if (isDemo) {
     for (const recipient of recipients.rows) {
@@ -621,7 +621,7 @@ const processDelivery = async (attempt) => {
       [attempt.recipient_id, attempt.shop_id]
     );
     if (!recipient.rows[0]?.is_verified) {
-      const error = new Error('Recipient is no longer verified.');
+      const error = new Error('Recipient is no longer active.');
       error.code = 'RECIPIENT_NOT_VERIFIED';
       throw error;
     }

@@ -57,7 +57,7 @@ authorization and validation.
 - Role-aware AI Business Assistant for grounded sales, inventory, product,
   profit, period-comparison, and replenishment questions
 - PostgreSQL-backed Notification Center with deduplicated stock/expiry/
-  purchasing alerts, recipient verification, daily stock digests, delivery
+  purchasing alerts, admin-controlled recipients, daily stock digests, delivery
   history, CSV export, quiet hours, reminders, retries, and demo mode
 - Responsive Orvix UI with light/dark theme, route-level code splitting,
   skeleton loading states, Framer Motion transitions, and API-driven
@@ -74,8 +74,10 @@ Notification Center at `/notifications`; admins configure it at
 `/notification-settings`.
 
 Email is off until configured and enabled. Gmail SMTP with an App Password is
-the free-first option. Resend is optional. Only explicitly added and verified
-email addresses receive reports/alerts. The default low-stock and overstock
+the free-first option. Resend is optional. Only admin-added email addresses
+receive reports/alerts. Adding a recipient activates it immediately without
+SMTP verification; an admin must confirm the address and recipient permission.
+The default low-stock and overstock
 delivery mode is one daily digest; critical stock and supplier exceptions
 default to instant delivery. Use **Send Test Email** and **Send Daily Report
 Now** to queue manually requested messages. The API accepts a provider
