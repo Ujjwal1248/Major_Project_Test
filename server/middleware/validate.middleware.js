@@ -1,4 +1,5 @@
 const { validationResult } = require('joi');
+const logger = require('../utils/logger');
 
 const validate = (schema) => {
   return (req, res, next) => {
@@ -45,7 +46,11 @@ const validate = (schema) => {
         type: detail.type
       }));
 
-      console.log('[VALIDATION ERROR]', errors); // Log validation errors for debugging
+      logger.debug('Request validation failed', {
+        method: req.method,
+        path: req.path,
+        errorCount: errors.length
+      });
       return res.status(400).json({
         success: false,
         message: 'Validation failed',

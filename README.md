@@ -149,6 +149,7 @@ DB_NAME=intellistock_db
 DB_USER=your_postgres_user
 DB_PASSWORD=
 JWT_SECRET=use-a-long-random-secret
+LOG_CONSOLE_LEVEL=warn
 ML_API_KEY=use-the-same-value-in-ml-service
 APIFY_API_TOKEN=
 APIFY_ACTOR_ID=
@@ -165,6 +166,7 @@ TELEGRAM_BOT_TOKEN=
 NOTIFICATIONS_DEMO_MODE=false
 NOTIFICATIONS_INLINE_WORKER_ENABLED=true
 NOTIFICATIONS_WORKER_INTERVAL_MS=30000
+NOTIFICATIONS_QUEUE_INTERVAL_MS=2000
 ```
 
 An empty `DB_PASSWORD` is valid for a local PostgreSQL trust configuration.
@@ -193,8 +195,9 @@ from the repository root (or `npm run notifications:worker` when `server/` is
 the process working directory) with access to the same database, and set
 `NOTIFICATIONS_INLINE_WORKER_ENABLED=false` on the API. Check
 `/health/notifications` for worker heartbeat status. The worker persists digest
-runs and delivery attempts, uses row locking to claim
-jobs, and retries transient failures with bounded exponential backoff.
+runs and delivery attempts, polls the delivery queue every two seconds by
+default, uses row locking to claim jobs, and retries transient failures with
+bounded exponential backoff.
 Startup applies migrations `006_notification_system.sql`,
 `007_telegram_notifications.sql`, and `009_telegram_only_notifications.sql`
 after the shop, purchasing, and inventory-batch schemas exist. Migration 009

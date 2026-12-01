@@ -1,6 +1,6 @@
 const path = require("path");
 
-require("dotenv").config({ path: path.join(__dirname, ".env") });
+require("dotenv").config({ path: path.join(__dirname, ".env"), quiet: true });
 
 const express = require("express");
 const cors = require("cors");
@@ -31,7 +31,10 @@ const businessAssistantRoutes = require("./routes/business-assistant.routes");
 const customerShoppingRoutes = require("./routes/customer-shopping.routes");
 const inventoryIntelligenceRoutes = require("./routes/inventory-intelligence.routes");
 const { runForecastWorker } = require("./controllers/forecast-jobs.controller");
-const { runNotificationWorker } = require("./services/notification-worker");
+const {
+  runNotificationQueueWorker,
+  runNotificationWorker
+} = require("./services/notification-worker");
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger');
 const app = express();
@@ -157,7 +160,7 @@ app.get("/health/db", async (req, res) => {
     const result = await pool.query("SELECT NOW()");
     res.json({ message: "Database connected", time: result.rows[0] });
   } catch (error) {
-    console.error("DB health check failed:", error.message);
+    logger.error('Database health check failed', { message: error.message });
     res.status(500).json({ error: "Database connection failed" });
   }
 });
@@ -219,18 +222,18 @@ const seedDemoUsers = async () => {
           'INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4)',
           [u.name, u.email, hashed, u.role]
         );
-        console.log(`✅ Demo user ${u.email} created`);
+        logger.info('Demo user created', { email: u.email });
       } else {
         // Update existing user with fresh password hash (fixes corrupted hashes)
         await pool.query(
           'UPDATE users SET password_hash = $1, name = $2, role = $3 WHERE email = $4',
           [hashed, u.name, u.role, u.email]
         );
-        console.log(`✅ Demo user ${u.email} updated with valid password`);
+        logger.info('Demo user updated with valid password', { email: u.email });
       }
     }
   } catch (err) {
-    console.error('❌ Seeding demo users failed:', err.message);
+    logger.error('Seeding demo users failed', { message: err.message });
     throw err;
   }
 };
@@ -336,6 +339,10 @@ const startServer = async () => {
       10000,
       Number(process.env.NOTIFICATIONS_WORKER_INTERVAL_MS || 30000)
     );
+    const deliveryQueueInterval = Math.max(
+      1000,
+      Number(process.env.NOTIFICATIONS_QUEUE_INTERVAL_MS || 2000)
+    );
     const runNotificationTick = () => {
       runNotificationWorker().catch((error) => {
         logger.error('Notification worker tick failed', {
@@ -344,9 +351,20 @@ const startServer = async () => {
         });
       });
     };
+    const runDeliveryQueueTick = () => {
+      runNotificationQueueWorker().catch((error) => {
+        logger.error('Notification delivery queue tick failed', {
+          errorCode: error.code || 'NOTIFICATION_QUEUE_ERROR',
+          message: error.message
+        });
+      });
+    };
     runNotificationTick();
+    runDeliveryQueueTick();
     const notificationWorker = setInterval(runNotificationTick, notificationWorkerInterval);
+    const deliveryQueueWorker = setInterval(runDeliveryQueueTick, deliveryQueueInterval);
     notificationWorker.unref();
+    deliveryQueueWorker.unref();
   }
 };
 

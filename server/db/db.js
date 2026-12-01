@@ -2,8 +2,9 @@ const { Pool } = require("pg");
 const path = require("path");
 const fs = require("fs");
 
-require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+require("dotenv").config({ path: path.join(__dirname, "..", ".env"), quiet: true });
 
+const logger = require("../utils/logger");
 const dbPort = process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 5432;
 const pool = new Pool({
   user: process.env.DB_USER,
@@ -316,7 +317,7 @@ pool.ensureInventoryIntelligenceTables = ensureInventoryIntelligenceTables;
 pool.ensureNotificationSystemTables = ensureNotificationSystemTables;
 
 pool.query("SELECT 1")
-  .then(() => console.log("PostgreSQL Connected Successfully ✅"))
-  .catch(err => console.error("PostgreSQL Connection Error ❌", err));
+  .then(() => logger.info("PostgreSQL connection verified"))
+  .catch((error) => logger.error("PostgreSQL connection check failed", { message: error.message }));
 
 module.exports = pool;

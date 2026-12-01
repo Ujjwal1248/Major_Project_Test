@@ -210,12 +210,14 @@ Open the API service's **Environment** settings and add:
 | `DB_USER` | PostgreSQL username |
 | `DB_PASSWORD` | PostgreSQL password |
 | `JWT_SECRET` | A new long random secret, different from the ML key |
+| `LOG_CONSOLE_LEVEL` | Defaults to `warn`; set `error` for errors only. Routine logs stay in files |
 | `ML_API_KEY` | The exact same key configured on the ML service |
 | `ML_SERVICE_URL` | ML service's internal URL, if deploying ML |
 | `CORS_ORIGIN` | Add the frontend origin after Part 5 |
 | `NODE_ENV` | Initially use `development` only for the demo-account setup below |
 | `NOTIFICATIONS_INLINE_WORKER_ENABLED` | Defaults to `true`; set `false` only with a dedicated worker |
 | `NOTIFICATIONS_WORKER_INTERVAL_MS` | Optional polling interval; defaults to `30000` |
+| `NOTIFICATIONS_QUEUE_INTERVAL_MS` | Durable Telegram queue polling interval; defaults to `2000` |
 | `NOTIFICATIONS_DEMO_MODE` | Set `true` to simulate sends without contacting Telegram |
 | `TELEGRAM_ENABLED` | Keep `false` until Telegram is configured and the owner opts in |
 | `TELEGRAM_BOT_TOKEN` | Server-only BotFather token; never expose it to the browser |
@@ -287,7 +289,9 @@ this single-service demo. If the platform offers a dedicated worker, run
 against the same database and set `NOTIFICATIONS_INLINE_WORKER_ENABLED=false`
 on the API. Database claims are idempotent across worker instances. Check
 `/health/notifications` for the worker heartbeat. Notification preferences are
-admin-only; the owner can configure Telegram opt-in, digest sections/timezone,
+admin-only; the dedicated worker polls the delivery queue independently every
+two seconds by default so message delivery does not wait for inventory scans.
+The owner can configure Telegram opt-in, digest sections/timezone,
 alert delivery modes, quiet hours, reminders, daily limits, and demo mode, then
 send a Telegram test message or queue a daily report.
 

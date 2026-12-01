@@ -22,24 +22,21 @@ const logger = winston.createLogger({
   ]
 });
 
-// Render and other production hosts need a stdout/stderr console transport
-// to expose application and notification provider errors.
-if (process.env.NODE_ENV === 'production') {
-  logger.add(new winston.transports.Console({
-    format: winston.format.combine(
-      winston.format.timestamp(),
-      winston.format.errors({ stack: true }),
-      winston.format.json()
-    )
-  }));
-} else {
-  logger.add(new winston.transports.Console({
-    format: winston.format.combine(
-      winston.format.colorize(),
-      winston.format.simple()
-    )
-  }));
-}
+const consoleLevel = process.env.LOG_CONSOLE_LEVEL || 'warn';
+const consoleFormat = process.env.NODE_ENV === 'production'
+  ? winston.format.combine(
+    winston.format.timestamp(),
+    winston.format.errors({ stack: true }),
+    winston.format.json()
+  )
+  : winston.format.combine(
+    winston.format.colorize(),
+    winston.format.simple()
+  );
+logger.add(new winston.transports.Console({
+  level: consoleLevel,
+  format: consoleFormat
+}));
 
 // Create a stream for Morgan HTTP request logging middleware
 logger.stream = {

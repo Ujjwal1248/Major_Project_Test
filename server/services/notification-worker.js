@@ -10,6 +10,8 @@ const {
 
 const WORKER_NAME = 'orvix-notifications';
 const MAX_RETRY_DELAY_MINUTES = 360;
+let deliveryQueueRunning = false;
+let notificationWorkerRunning = false;
 const DEFAULT_CATEGORIES = {
   critical_stock: true,
   low_stock: true,
@@ -519,7 +521,7 @@ const claimDelivery = async () => {
      UPDATE notification_delivery_attempts d
      SET status = 'retrying',
          attempt_count = attempt_count + 1,
-         next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+         next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '1 minute',
          updated_at = CURRENT_TIMESTAMP
      FROM due
      WHERE d.id = due.id
@@ -605,70 +607,84 @@ const processDelivery = async (attempt) => {
 };
 
 const processDeliveryQueue = async (maximum = 25) => {
-  for (let index = 0; index < maximum; index += 1) {
-    const attempt = await claimDelivery();
-    if (!attempt) break;
-    const preference = await getPreferences(attempt.shop_id);
-    if (preference?.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true') {
-      await pool.query(
-        `UPDATE notification_delivery_attempts
-         SET status = 'simulated', safe_error = NULL, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1`,
-        [attempt.id]
-      );
-      continue;
+  if (deliveryQueueRunning) return;
+  deliveryQueueRunning = true;
+  try {
+    for (let index = 0; index < maximum; index += 1) {
+      const attempt = await claimDelivery();
+      if (!attempt) break;
+      const preference = await getPreferences(attempt.shop_id);
+      if (preference?.demo_mode || process.env.NOTIFICATIONS_DEMO_MODE === 'true') {
+        await pool.query(
+          `UPDATE notification_delivery_attempts
+           SET status = 'simulated', safe_error = NULL, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [attempt.id]
+        );
+        continue;
+      }
+      try {
+        await processDelivery(attempt);
+      } catch (error) {
+        const code = String(error.code || 'PROVIDER_ERROR').replace(/[^A-Z0-9_-]/gi, '').slice(0, 80);
+        const permanent = [
+          'TELEGRAM_OPT_IN_REVOKED',
+          'RETIRED_DELIVERY_CHANNEL',
+          'EVENT_NOT_FOUND',
+          'UNKNOWN_DELIVERY_TYPE'
+        ].includes(code);
+        const final = permanent || Number(attempt.attempt_count) >= Number(attempt.max_attempts);
+        const delayMinutes = Math.min(
+          MAX_RETRY_DELAY_MINUTES,
+          2 ** Math.max(0, Number(attempt.attempt_count) - 1)
+        );
+        await pool.query(
+          `UPDATE notification_delivery_attempts
+           SET status = $2,
+               next_attempt_at = CURRENT_TIMESTAMP + ($3::text || ' minutes')::interval,
+               safe_error = $4, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [
+            attempt.id,
+            final ? 'failed' : 'retrying',
+            delayMinutes,
+            `${code}: Delivery failed. Check provider setup and server logs.`
+          ]
+        );
+        logger.warn('Notification delivery attempt failed', {
+          attemptId: attempt.id,
+          channel: attempt.channel,
+          provider: attempt.provider,
+          errorCode: code,
+          providerErrorCode: code,
+          final
+        });
+      }
     }
-    try {
-      await processDelivery(attempt);
-    } catch (error) {
-      const code = String(error.code || 'PROVIDER_ERROR').replace(/[^A-Z0-9_-]/gi, '').slice(0, 80);
-      const permanent = [
-        'TELEGRAM_OPT_IN_REVOKED',
-        'RETIRED_DELIVERY_CHANNEL',
-        'EVENT_NOT_FOUND',
-        'UNKNOWN_DELIVERY_TYPE'
-      ].includes(code);
-      const final = permanent || Number(attempt.attempt_count) >= Number(attempt.max_attempts);
-      const delayMinutes = Math.min(
-        MAX_RETRY_DELAY_MINUTES,
-        2 ** Math.max(0, Number(attempt.attempt_count) - 1)
-      );
-      await pool.query(
-        `UPDATE notification_delivery_attempts
-         SET status = $2,
-             next_attempt_at = CURRENT_TIMESTAMP + ($3::text || ' minutes')::interval,
-             safe_error = $4, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1`,
-        [
-          attempt.id,
-          final ? 'failed' : 'retrying',
-          delayMinutes,
-          `${code}: Delivery failed. Check provider setup and server logs.`
-        ]
-      );
-      logger.warn('Notification delivery attempt failed', {
-        attemptId: attempt.id,
-        channel: attempt.channel,
-        provider: attempt.provider,
-        errorCode: code,
-        providerErrorCode: code,
-        final
-      });
-    }
+  } finally {
+    deliveryQueueRunning = false;
   }
 };
 
+const runNotificationQueueWorker = () => processDeliveryQueue();
+
 const runNotificationWorker = async () => {
-  await pool.query(
-    `INSERT INTO notification_worker_heartbeat (worker_name, last_seen_at)
-     VALUES ($1, CURRENT_TIMESTAMP)
-     ON CONFLICT (worker_name)
-     DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at`,
-    [WORKER_NAME]
-  );
-  await scanInventoryAlerts();
-  await scheduleDailyDigests();
-  await processDeliveryQueue();
+  if (notificationWorkerRunning) return;
+  notificationWorkerRunning = true;
+  try {
+    await pool.query(
+      `INSERT INTO notification_worker_heartbeat (worker_name, last_seen_at)
+       VALUES ($1, CURRENT_TIMESTAMP)
+       ON CONFLICT (worker_name)
+       DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at`,
+      [WORKER_NAME]
+    );
+    await scanInventoryAlerts();
+    await scheduleDailyDigests();
+    await processDeliveryQueue();
+  } finally {
+    notificationWorkerRunning = false;
+  }
 };
 
 module.exports = {
@@ -676,6 +692,7 @@ module.exports = {
   formatLocalDateTime,
   inQuietHours,
   recordEvent,
+  runNotificationQueueWorker,
   runNotificationWorker,
   scanInventoryAlerts,
   scheduleDailyDigests,

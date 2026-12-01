@@ -510,9 +510,10 @@ const updateEvent = async (req, res, action) => {
       );
     } else if (action === 'acknowledge') {
       result = await pool.query(
-        `UPDATE notification_events SET acknowledged_by = $3,
-         acknowledged_at = CURRENT_TIMESTAMP, is_read = TRUE, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND shop_id = $2 RETURNING *`,
+        `UPDATE notification_events SET acknowledged_by = COALESCE(acknowledged_by, $3),
+         acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP),
+         is_read = TRUE, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND shop_id = $2 AND status <> 'resolved' RETURNING *`,
         [id, shop.id, req.user.id]
       );
     } else {

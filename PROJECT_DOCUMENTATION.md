@@ -622,11 +622,14 @@ intelligence, and notification tables. Each initializer logs failure and
 startup continues. It then seeds/updates three demo roles and listens on
 `PORT` (fallback 5000 in code; the example and current setup docs use 5001).
 Repeating timers start the forecast worker (default 2 seconds) and, unless
-`NOTIFICATIONS_INLINE_WORKER_ENABLED=false`, the notification worker
-(default 30 seconds). A dedicated notification worker can instead run
+`NOTIFICATIONS_INLINE_WORKER_ENABLED=false`, the notification scan worker
+(default 30 seconds) and an independent Telegram queue poller (default 2 seconds).
+A dedicated notification worker can instead run
 `npm run notifications:worker` from `server/` (or
 `npm run notifications:worker --prefix server` from the repository root);
-both modes share PostgreSQL queue claims and heartbeat state.
+both modes share PostgreSQL queue claims and heartbeat state. Delivery attempts
+are persisted before sending and reclaimed after a one-minute worker lease if
+a process exits mid-attempt; transient provider failures use bounded retries.
 
 ### ML startup
 
@@ -678,15 +681,15 @@ Notifications use the Telegram Bot API through the server runtime's `fetch`.
 Create local `.env` files from the examples and set values privately. Relevant
 variable **names** (not values) are:
 
-- Server: `PORT`, `NODE_ENV`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
+- Server: `PORT`, `NODE_ENV`, `LOG_CONSOLE_LEVEL`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
   `DB_PASSWORD`, `JWT_SECRET`, `ML_API_KEY`, `ML_SERVICE_URL`,
   `FORECAST_WORKER_INTERVAL_MS`, optional `REDIS_URL`,
   `APIFY_API_TOKEN`, `APIFY_ACTOR_ID`, `APIFY_ACTOR_INPUT`,
   `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and
   `AI_PROVIDER`, `AI_API_KEY`, optional `AI_MODEL`, and `CORS_ORIGIN`.
   Notifications: `TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN`,
-  `NOTIFICATIONS_DEMO_MODE`, `NOTIFICATIONS_INLINE_WORKER_ENABLED`, and
-  `NOTIFICATIONS_WORKER_INTERVAL_MS`.
+  `NOTIFICATIONS_DEMO_MODE`, `NOTIFICATIONS_INLINE_WORKER_ENABLED`,
+  `NOTIFICATIONS_WORKER_INTERVAL_MS`, and `NOTIFICATIONS_QUEUE_INTERVAL_MS`.
   After sending `/start` to the bot, run
   `npm run --prefix server telegram:chat-ids` in a local server environment
   to list chat IDs; the helper does not print message content or the token.

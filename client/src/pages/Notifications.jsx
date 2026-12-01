@@ -79,8 +79,32 @@ function Notifications() {
     const key = `${notification.id}-${action}`
     setBusy(key)
     try {
-      await updateNotification(notification.id, action, payload)
-      await loadNotifications()
+      const { data } = await updateNotification(notification.id, action, payload)
+      const updatedNotification = data.notification
+      if (!updatedNotification) throw new Error('Notification update response was incomplete.')
+      setNotifications((current) => current.flatMap((item) => {
+        if (item.id !== notification.id) return [item]
+        const updated = { ...item, ...updatedNotification }
+        if (filter === 'unread' && updated.is_read) return []
+        if (filter === 'critical' && (updated.priority !== 'critical' || updated.status === 'resolved')) return []
+        if (filter === 'resolved' && updated.status !== 'resolved') return []
+        return [updated]
+      }))
+      if (!notification.is_read && updatedNotification.is_read) {
+        setUnreadCount((current) => Math.max(0, current - 1))
+      }
+      setAnalytics((current) => {
+        const wasResolved = notification.status === 'resolved'
+        const isResolved = updatedNotification.status === 'resolved'
+        const wasAcknowledged = Boolean(notification.acknowledged_at)
+        const isAcknowledged = Boolean(updatedNotification.acknowledged_at)
+        return {
+          ...current,
+          active: Math.max(0, Number(current.active || 0) + (wasResolved === isResolved ? 0 : isResolved ? -1 : 1)),
+          resolved: Math.max(0, Number(current.resolved || 0) + (isResolved && !wasResolved ? 1 : !isResolved && wasResolved ? -1 : 0)),
+          acknowledged: Math.max(0, Number(current.acknowledged || 0) + (isAcknowledged && !wasAcknowledged ? 1 : !isAcknowledged && wasAcknowledged ? -1 : 0))
+        }
+      })
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not update notification.')
     } finally {

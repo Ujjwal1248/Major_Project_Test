@@ -561,6 +561,102 @@ test('active event deduplication avoids another dispatch before the reminder int
   }
 });
 
+test('notification queue prevents overlapping processors and quickly recovers stale claims', async () => {
+  const originalQuery = pool.query;
+  let releaseClaim;
+  let claimCount = 0;
+  const pendingClaim = new Promise((resolve) => {
+    releaseClaim = resolve;
+  });
+  pool.query = async (sql) => {
+    if (!sql.includes('WITH due AS')) throw new Error(`Unexpected query: ${sql}`);
+    claimCount += 1;
+    assert.match(sql, /INTERVAL '1 minute'/);
+    await pendingClaim;
+    return { rows: [] };
+  };
+
+  try {
+    const activeProcessor = processDeliveryQueue();
+    await processDeliveryQueue();
+    assert.equal(claimCount, 1);
+    releaseClaim();
+    await activeProcessor;
+  } finally {
+    releaseClaim();
+    pool.query = originalQuery;
+  }
+});
+
+test('durable Telegram queue sends claimed messages and records provider acceptance', async () => {
+  const originalQuery = pool.query;
+  const originalFetch = global.fetch;
+  const oldEnvironment = saveEnvironment([
+    'NOTIFICATIONS_DEMO_MODE',
+    'TELEGRAM_ENABLED',
+    'TELEGRAM_BOT_TOKEN'
+  ]);
+  delete process.env.NOTIFICATIONS_DEMO_MODE;
+  process.env.TELEGRAM_ENABLED = 'true';
+  process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+  let claimCount = 0;
+  let sentValues;
+  const requests = [];
+  pool.query = async (sql, values = []) => {
+    if (sql.includes('WITH due AS')) {
+      claimCount += 1;
+      return claimCount === 1
+        ? {
+            rows: [{
+              id: 101,
+              shop_id: 7,
+              channel: 'telegram',
+              status: 'retrying',
+              attempt_count: 1,
+              max_attempts: 5,
+              payload: { kind: 'test_telegram' },
+              recipient_address: '123456789'
+            }]
+          }
+        : { rows: [] };
+    }
+    if (sql.includes('SELECT * FROM notification_preferences')) {
+      return {
+        rows: [{
+          telegram_enabled: true,
+          telegram_chat_id: '123456789',
+          telegram_opt_in_at: '2026-03-10T00:00:00.000Z',
+          demo_mode: false
+        }]
+      };
+    }
+    if (sql.includes("SET status = 'sent'")) {
+      sentValues = values;
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  };
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 51 } })
+    };
+  };
+
+  try {
+    await processDeliveryQueue();
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].url, /\/sendMessage$/);
+    assert.deepEqual(sentValues, [101, 'telegram_bot', '51']);
+    assert.equal(claimCount, 2);
+  } finally {
+    pool.query = originalQuery;
+    global.fetch = originalFetch;
+    restoreEnvironment(oldEnvironment);
+  }
+});
+
 test('legacy email attempts are retired and demo mode never calls Telegram', async () => {
   const originalQuery = pool.query;
   const oldEnvironment = saveEnvironment(['NOTIFICATIONS_DEMO_MODE']);
@@ -717,7 +813,10 @@ test('acknowledgement and snooze updates persist the actor and selected duration
       user: { id: 9 }
     });
     assert.equal(acknowledged.statusCode, 200);
-    assert.match(updates[0].sql, /acknowledged_by = \$3/);
+    assert.match(updates[0].sql, /acknowledged_by = COALESCE\(acknowledged_by, \$3\)/);
+    assert.match(updates[0].sql, /acknowledged_at = COALESCE\(acknowledged_at, CURRENT_TIMESTAMP\)/);
+    assert.match(updates[0].sql, /is_read = TRUE/);
+    assert.match(updates[0].sql, /status <> 'resolved'/);
     assert.deepEqual(updates[0].values, [31, 7, 9]);
 
     const snoozed = await invoke(snooze, {

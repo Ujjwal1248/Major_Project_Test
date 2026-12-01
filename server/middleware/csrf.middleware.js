@@ -1,4 +1,5 @@
 const csrf = require('csurf');
+const logger = require('../utils/logger');
 
 // CSRF middleware with cookie-based token
 const csrfMiddleware = csrf({
@@ -19,7 +20,7 @@ const getCsrfToken = (req, res, next) => {
 const skipCSRF = (req, res, next) => {
   // For development/testing, skip CSRF entirely
   // TODO: Re-enable proper CSRF for production
-  console.log(`[CSRF SKIPPED] ${req.method} ${req.path}`);
+  logger.debug('CSRF validation skipped', { method: req.method, path: req.path });
   return next();
 };
 

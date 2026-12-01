@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 const listTelegramChatIds = async () => {
   const token = process.env.TELEGRAM_BOT_TOKEN;
