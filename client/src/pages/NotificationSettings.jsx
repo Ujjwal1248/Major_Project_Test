@@ -368,7 +368,6 @@ function NotificationSettings() {
           {busyAction === 'report' ? <Loader2 size={15} className="animate-spin" /> : <BellRing size={15} />}Send daily report now
         </button>
         <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Telegram alerts include priority, affected product or purchase order, stock and reorder figures, and expiry details. Daily reports group stockouts, low stock, expiry batches, overdue deliveries, pending purchase orders, and stock value into a compact aligned summary. Messages are plain report output with no inline buttons.</p>
-        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Setup: create a bot with Telegram’s @BotFather; set TELEGRAM_ENABLED=true and TELEGRAM_BOT_TOKEN in your server environment; open that bot in Telegram and send /start; then select Find my chats. Only chat IDs and safe labels are returned to this page—the bot token and message contents stay on the server. If discovery is unavailable (for example, an existing webhook prevents getUpdates), you can still enter the numeric chat ID manually.</p>
         <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
           <input type="checkbox" checked={settings.demo_mode} disabled={provider?.demoModeForced} onChange={(event) => setField('demo_mode', event.target.checked)} className="mt-1 accent-primary-600" />
           Demo mode: simulate notification delivery without sending any real message
