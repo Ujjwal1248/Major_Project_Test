@@ -353,7 +353,7 @@ const addRecipient = async (req, res) => {
         });
         return res.status(502).json({
           success: false,
-          message: 'Recipient was saved, but the verification email could not be sent. Check the email provider configuration and server logs, then retry.',
+          message: `Recipient was saved, but the verification email could not be sent (error code: ${errorCode}). Check the email provider configuration and server logs, then retry.`,
           errorCode
         });
       }

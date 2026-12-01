@@ -177,7 +177,9 @@ function NotificationSettings() {
       const errorCode = typeof response?.data?.errorCode === 'string'
         ? response.data.errorCode
         : ''
-      toast.error(errorCode ? `${message} (Error code: ${errorCode})` : message)
+      toast.error(errorCode && !message.includes(errorCode)
+        ? `${message} (Error code: ${errorCode})`
+        : message)
       if (response?.status === 502) await loadSettings()
     } finally {
       setBusyAction('')
