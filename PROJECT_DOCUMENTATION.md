@@ -1,7 +1,7 @@
 # IntelliStock / Orvix — Technical Project Reference
 
 > **Scope and evidence.** This reference describes the checked-out source in
-> this repository as inspected on 2026-11-30. Source code, route definitions,
+> this repository as inspected on 2026-12-01. Source code, route definitions,
 > SQL, package manifests, and existing tests are the primary evidence;
 > README/setup text is treated as supporting material. Statements labelled
 > **Verified** are directly supported by code or configuration. **Review
@@ -19,6 +19,8 @@
   forecast-based risk reporting, and their staff/admin dashboard/API.
 - Updated product-image, demo-pricing, INR display, and route-loading notes to
   match the client and server implementation.
+- Documented the recipient-controlled notification system, delivery worker,
+  provider setup, and its single-shop boundary.
 - Updated the audit date and retained source-linked findings so follow-on
   developers can distinguish implemented behavior from policy risks.
 
@@ -142,6 +144,8 @@ listed in [Features](#6-features).
 | `/products`, `/inventory` | Admin, staff | Catalog and stock management |
 | `/billing`, `/sales`, `/purchase-requests` | Admin, staff | POS, sales history and customer purchase approval |
 | `/competitive-pricing`, `/purchasing`, `/business-assistant` | Admin, staff | Pricing research, supplier purchasing and AI assistant |
+| `/notifications` | Admin, staff | Shop notification center, actions, delivery history and export |
+| `/notification-settings` | Admin | Verified recipients, provider choices, digest and alert preferences |
 | `/analytics`, `/reports`, `/company-profile` | Admin | Forecast/analytics, reporting and company setup |
 | `/client` | Customer | Catalog, cart, AI shopping chat and purchase requests |
 | `/profile` | All authenticated roles | Account profile and password management |
@@ -225,6 +229,9 @@ initializers:
 | `invoices`, `invoice_items` | Header totals/payment/notes and line items; invoice items reference products and invoice headers. |
 | `loyalty_programs`, `low_stock_alerts` | Additional tables in the shop/customer SQL patch; alert routes read and acknowledge low-stock records. |
 | `notifications` | Role-scoped messages and read state; migration `001_create_notifications.sql` also defines it. |
+| `notification_preferences`, `notification_recipients` | Per-configured-shop channels, digest schedule/sections, alert settings, verified email recipients, owner-confirmed WhatsApp opt-in, quiet hours, reminders and demo mode. |
+| `notification_events`, `notification_delivery_attempts` | Deduplicated alert history/action state and provider-specific queued/retrying/sent/failed/simulated delivery attempts. Provider acceptance is not confirmed delivery. |
+| `notification_digest_runs`, `notification_worker_heartbeat` | Idempotent per-shop/local-date digest scheduling and notification worker liveness. |
 | `audit_logs` | User, action, table/record, JSON snapshots and request metadata; schema is in `schema_audit.sql`. |
 | `product_price_history` | Previous/new selling price, actor and timestamp; ensured by the API at startup. |
 | `occasions`, `occasion_category_mappings` | Event date/region/type, impact windows and affected product categories; ensured and seeded with initial example events during API startup. |
@@ -251,6 +258,12 @@ creates the batch ledger, return records, receipt expiry field, and customer
 invoice-item link. Startup runs migration 005 after the customer-purchase and
 supplier-purchasing tables are initialized; positive legacy product stock is
 backfilled into one idempotent opening batch per product.
+Startup then runs
+[006_notification_system.sql](server/db/migrations/006_notification_system.sql)
+to create the notification settings, recipient-verification, event,
+delivery-attempt, digest-run and worker-heartbeat tables. These settings are
+associated with the configured shop record; the application remains
+single-shop and inventory/products do not have `shop_id` tenancy.
 This split means a database may be only partially
 usable if required base tables or initialization scripts are absent.
 
@@ -278,10 +291,11 @@ payload schemas and response examples are available through Swagger at
 | `/competitive-pricing` | Search actor prices and update a product price | Staff/admin. |
 | `/occasions` | Event CRUD and occasion forecast | Admin. |
 | `/shop` | Shop details, customer CRUD/search/frequent customers/details | Shop-details GET is public; write and customer routes staff/admin. |
-| `/notifications` | List and mark role-scoped messages read | Any authenticated role. |
+| `/notifications` | Notification Center, actions, CSV and delivery history; settings, recipient verification, test and digest controls | Admin/staff use events; admins only manage settings/recipients and queue test/report emails. |
 | `/audit-logs` | View, summarize and clean audit records | Admin. |
 
 Additional server endpoints include `/` (health message), `/health/db`,
+`/health/notifications` (notification worker heartbeat),
 `/api/profile`, `/api-docs`, and `/api-docs.json`. `/uploads` remains a static
 mount for the runtime upload directory, but new product images are external
 URLs and are not written there.
@@ -394,7 +408,8 @@ within the purchase-request controller instead.
   discounts across lines, calculates GST after discount, and rejects invalid
   quantities/discounts.
 - `POST /api/sales` is a separate single-product sale endpoint; it also locks
-  and decrements stock and emits low-stock/large-sale notifications.
+  and decrements stock and mirrors low-stock/large-sale notifications into
+  the legacy inbox and deduplicated Notification Center events after commit.
 - Sales history supports pagination, sort, and grouping by transaction ID.
 - Core implementation: [server/controllers/invoice.controller.js](server/controllers/invoice.controller.js),
   [server/controllers/sales.controller.js](server/controllers/sales.controller.js),
@@ -495,14 +510,34 @@ and [client/src/pages/BusinessAssistant.jsx](client/src/pages/BusinessAssistant.
   inventory valuation, top/low-performing products, profit and alert data.
   Reports provide monthly/advanced report data; client-side screens export
   report or analytics payloads.
-- Notifications are persisted in PostgreSQL and filtered by role. Admins see
-  all roles; others see their own role. The authenticated shell refreshes
-  and polls notifications while the panel is open and supports read/read-all.
+- The Notification Center stores shop-level events with stable deduplication
+  keys, priority/status/read/acknowledgement/snooze state, search and date
+  filters, safe delivery error codes, retries, history and CSV export. Admins
+  manage settings/verified recipients; admin/staff use the inbox and bell.
+- Daily digests use existing replenishment recommendations, sales,
+  inventory-batch expiry and purchasing data. Default low-stock/overstock
+  delivery is daily; critical stock and supplier exceptions can be instant.
+  Schedule time/timezone, report sections, category thresholds/modes, quiet
+  hours, reminder period and daily event cap are configurable.
+- Gmail SMTP with an App Password is the free-first email option; Resend is
+  optional. WhatsApp Cloud API stays disabled unless explicitly configured and
+  opted into; the prefilled `wa.me` share action is manual. Demo mode simulates
+  provider sends. Worker queue state and bounded exponential retries persist
+  in PostgreSQL; `sent` means provider accepted the request, not delivered.
+- This checkout has one configured shop and no `shop_id` on inventory or user
+  records. Notification settings and events are associated with the shop
+  details record; this is not multi-tenant isolation.
 - Audit middleware is applied to product and sale route groups; audit viewing
   is admin-only. The audit schema must exist for successful persistence.
 
 Relevant files: [server/controllers/dashboard.controller.js](server/controllers/dashboard.controller.js),
 [server/controllers/report.controller.js](server/controllers/report.controller.js),
+[server/controllers/notification.controller.js](server/controllers/notification.controller.js),
+[server/services/notification.service.js](server/services/notification.service.js),
+[server/services/notification-worker.js](server/services/notification-worker.js),
+[server/db/migrations/006_notification_system.sql](server/db/migrations/006_notification_system.sql),
+[client/src/pages/Notifications.jsx](client/src/pages/Notifications.jsx),
+[client/src/pages/NotificationSettings.jsx](client/src/pages/NotificationSettings.jsx),
 [server/routes/notification.routes.js](server/routes/notification.routes.js),
 [server/middleware/audit.middleware.js](server/middleware/audit.middleware.js),
 and [client/src/components/ModernDashboardLayout.jsx](client/src/components/ModernDashboardLayout.jsx).
@@ -576,10 +611,16 @@ CORS, compression, logging and JSON/urlencoded parsers), mounts routes, and
 sets up API docs/health endpoints. `startServer()` attempts startup
 initialization of shop details, the sales transaction column, invoice/sales
 synchronization, occasion tables, forecast tables, price history and customer
-purchase tables. Each initializer logs failure and startup continues. It then
-seeds/updates three demo roles and listens on `PORT` (fallback 5000 in code;
-the example and current setup docs use 5001). A repeating timer starts the
-forecast worker; its default interval is 2 seconds.
+purchase tables, supplier purchasing, product descriptions, inventory
+intelligence, and notification tables. Each initializer logs failure and
+startup continues. It then seeds/updates three demo roles and listens on
+`PORT` (fallback 5000 in code; the example and current setup docs use 5001).
+Repeating timers start the forecast worker (default 2 seconds) and, unless
+`NOTIFICATIONS_INLINE_WORKER_ENABLED=false`, the notification worker
+(default 30 seconds). A dedicated notification worker can instead run
+`npm run notifications:worker` from `server/` (or
+`npm run notifications:worker --prefix server` from the repository root);
+both modes share PostgreSQL queue claims and heartbeat state.
 
 ### ML startup
 
@@ -624,7 +665,9 @@ source venv/bin/activate          # macOS/Linux
 pip install -r requirements.txt
 ```
 
-No dependency installation was performed for this documentation task.
+Notifications use Nodemailer for Gmail SMTP; Resend and WhatsApp Cloud API
+requests use the server runtime's `fetch`. Gmail remains the default provider;
+Resend is selected only when `EMAIL_PROVIDER=resend` is explicitly set.
 
 ### Configuration
 
@@ -637,6 +680,14 @@ variable **names** (not values) are:
   `APIFY_API_TOKEN`, `APIFY_ACTOR_ID`, `APIFY_ACTOR_INPUT`,
   `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and
   `AI_PROVIDER`, `AI_API_KEY`, optional `AI_MODEL`, and `CORS_ORIGIN`.
+  Notifications: `FRONTEND_URL`, `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, optional
+  `RESEND_API_KEY`/`RESEND_FROM_EMAIL`, optional `WHATSAPP_ENABLED`,
+  `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`,
+  `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANGUAGE`,
+  `WHATSAPP_GRAPH_API_VERSION`, `NOTIFICATIONS_DEMO_MODE`,
+  `NOTIFICATIONS_INLINE_WORKER_ENABLED`, and
+  `NOTIFICATIONS_WORKER_INTERVAL_MS`.
 - ML service: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`,
   matching `ML_API_KEY`, and `FORECAST_FULL_RETRAIN_CHANGED_FRACTION`.
 - Client: `VITE_API_URL`.
@@ -656,10 +707,17 @@ psql -h <db-host> -p <db-port> -U <db-user> -d <db-name> -f server/db/schema.sql
 psql -h <db-host> -p <db-port> -U <db-user> -d <db-name> -f server/db/add-shop-and-customers.sql
 ```
 
-Apply `server/db/schema_audit.sql` if audit logs are needed. SQL migrations
-under `server/db/migrations/` are additional historical migrations; inspect
-their state before applying them to an existing database. Startup-created
-tables are not a replacement for the base schema.
+Apply `server/db/schema_audit.sql` if audit logs are needed. The API applies
+migrations 003–006 after the base schema exists; startup-created tables are
+not a replacement for `schema.sql` and `add-shop-and-customers.sql`.
+Notification email requires a verified recipient. Configure Gmail SMTP with
+an App Password and production `FRONTEND_URL` on the server; Resend and
+WhatsApp Cloud API are optional. The API runs the persistent notification
+worker inline by default; a dedicated worker can run
+`npm run notifications:worker` from `server/` (or with `--prefix server` from
+the repository root) with the inline worker disabled.
+See [README.md](README.md) and [DEMO_DEPLOYMENT.md](DEMO_DEPLOYMENT.md) for
+provider setup and cost/limit notes.
 
 ### Run the services
 
@@ -709,14 +767,16 @@ review the generated configuration before use.
 - ML: from `ml-service`, `python -m unittest test_forecasting.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
-On 2026-11-30, the backend suite passed 77 tests, client ESLint passed, and the
-Vite production build completed successfully. Inventory intelligence tests
-cover calculation, POS batch allocation/rollback, purchase receipt expiry,
-route authorization, and validation; the database calls in workflow tests are
-mocked and do not replace PostgreSQL-backed concurrency/rollback tests. The ML
-forecast suite passed 11 tests using `ml-service/venv`; system Python does not
-have the required `scikit-learn` dependency. These checks do not validate live
-Razorpay/Apify calls, browser behavior, or a full production deployment.
+On 2026-12-01, the backend suite passed 90 tests, client ESLint passed, and the
+Vite production build completed successfully. Notification-focused coverage
+includes recipient verification in simulated mode, verified-recipient-only
+queueing, timezone conversion, deduplication, retry backoff, no-provider demo
+behavior, admin-only settings, and shop-scoped actions. Inventory workflow
+tests mock database calls and do not replace PostgreSQL-backed
+concurrency/rollback tests. The ML forecast suite last passed 11 tests using
+`ml-service/venv`; system Python does not have the required `scikit-learn`
+dependency. No live PostgreSQL migration, SMTP/Resend/WhatsApp send, delivery
+webhook, browser walkthrough, or production deployment was verified.
 
 ## 9. Current status and findings
 

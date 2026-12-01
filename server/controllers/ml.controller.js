@@ -96,7 +96,21 @@ const buildReorderSuggestions = async () => {
     if (reorderRequired) {
       await createNotification(
         `Reorder required for '${product.name}'. Source=${forecastSource}, forecast=${forecastDemand.toFixed(2)}, stock=${product.stock_quantity}, reorder quantity=${reorderQuantity}.`,
-        "admin"
+        "admin",
+        {
+          category: "reorder",
+          priority: "warning",
+          title: `Reorder reminder: ${product.name}`,
+          deduplicationKey: `reorder:product:${product.id}`,
+          productId: Number(product.id),
+          metadata: {
+            stock_quantity: Number(product.stock_quantity),
+            reorder_level: Number(product.reorder_level),
+            reorder_quantity: Number(reorderQuantity),
+            forecast_demand: forecastDemand,
+            forecast_source: forecastSource
+          }
+        }
       );
     }
 

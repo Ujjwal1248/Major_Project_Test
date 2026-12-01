@@ -56,11 +56,38 @@ authorization and validation.
   in `TESTING_GUIDE.md`
 - Role-aware AI Business Assistant for grounded sales, inventory, product,
   profit, period-comparison, and replenishment questions
-- PostgreSQL-backed notifications and audit logs
+- PostgreSQL-backed Notification Center with deduplicated stock/expiry/
+  purchasing alerts, recipient verification, daily stock digests, delivery
+  history, CSV export, quiet hours, reminders, retries, and demo mode
 - Responsive Orvix UI with light/dark theme, route-level code splitting,
   skeleton loading states, Framer Motion transitions, and API-driven
   notification read state
 - Swagger API documentation at `/api-docs`
+
+### Notifications
+
+The current application data model is single-shop; notification preferences,
+recipients, and events are associated with the configured shop record and do
+not add multi-tenant isolation to inventory tables. Only admins can manage
+notification recipients and delivery settings. Admins/staff can use the
+Notification Center at `/notifications`; admins configure it at
+`/notification-settings`.
+
+Email is off until configured and enabled. Gmail SMTP with an App Password is
+the free-first option. Resend is optional. Only explicitly added and verified
+email addresses receive reports/alerts. The default low-stock and overstock
+delivery mode is one daily digest; critical stock and supplier exceptions
+default to instant delivery. Use **Send Test Email** and **Send Daily Report
+Now** to queue manually requested messages. The API accepts a provider
+submission as `sent`; it cannot confirm inbox delivery without provider
+delivery webhooks.
+
+WhatsApp Cloud API is disabled unless server-side credentials, an approved
+template, an owner-confirmed opt-in, and the settings toggle are all present.
+Meta charges may apply under current pricing. The Notification Center's
+**Share manually** action opens WhatsApp with a prefilled message and never
+sends it automatically. Set `NOTIFICATIONS_DEMO_MODE=true` to simulate
+notification sends without contacting any provider.
 
 ## Architecture
 
@@ -136,6 +163,26 @@ RAZORPAY_WEBHOOK_SECRET=your_razorpay_webhook_secret
 AI_PROVIDER=openrouter
 AI_API_KEY=your_server_side_provider_key
 AI_MODEL=google/gemma-4-31b-it:free
+FRONTEND_URL=https://your-production-frontend.example
+EMAIL_PROVIDER=gmail
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=your-gmail-address
+SMTP_PASS=your-gmail-app-password
+# Optional Resend alternative (set EMAIL_PROVIDER=resend to select it).
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=
+# WhatsApp Cloud API is optional and disabled by default.
+WHATSAPP_ENABLED=false
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_TEMPLATE_NAME=
+WHATSAPP_TEMPLATE_LANGUAGE=en_US
+WHATSAPP_GRAPH_API_VERSION=v22.0
+NOTIFICATIONS_DEMO_MODE=false
+NOTIFICATIONS_INLINE_WORKER_ENABLED=true
+NOTIFICATIONS_WORKER_INTERVAL_MS=30000
 ```
 
 An empty `DB_PASSWORD` is valid for a local PostgreSQL trust configuration.
@@ -150,6 +197,31 @@ Requests without configured Razorpay keys remain unpaid and are never treated
 as successful payments. Configure the Razorpay webhook URL as
 `/api/purchase-requests/webhook` using the webhook secret and enable
 `payment.captured` and `payment.failed` events.
+
+For Gmail, enable Google 2-Step Verification and create an App Password; put
+that value in the API-only `SMTP_PASS`. Do not use the normal Gmail password.
+Provider quotas and send limits still apply. For Resend, configure the optional
+server-only key and a verified sender. Set `FRONTEND_URL` to the production
+frontend origin so email links point to the deployed app.
+
+The API starts its PostgreSQL-backed notification worker by default. To run a
+dedicated worker instead, deploy `npm run notifications:worker --prefix server`
+from the repository root (or `npm run notifications:worker` when `server/` is
+the process working directory) with access to the same database, and set
+`NOTIFICATIONS_INLINE_WORKER_ENABLED=false` on the API. Check
+`/health/notifications` for worker heartbeat status. The worker persists digest
+runs and delivery attempts, uses row locking to claim
+jobs, and retries transient failures with bounded exponential backoff.
+Startup applies migration `006_notification_system.sql` after the shop,
+purchasing, and inventory-batch schemas exist.
+
+WhatsApp template sends require an approved Meta template with nine body
+parameters in this order: title, priority, product/supplier, SKU, current
+stock, minimum stock, suggested reorder quantity, reason, and action URL.
+`WHATSAPP_ENABLED` must remain `false` unless the owner explicitly intends to
+use Cloud API messaging; possible charges are shown in settings. The manual
+`wa.me` fallback does not require WhatsApp API credentials and is not an
+automated send.
 
 The Business Assistant is available to admin and staff users at
 `/business-assistant`. Set `AI_PROVIDER` to `openrouter`, `groq`, or `gemini`

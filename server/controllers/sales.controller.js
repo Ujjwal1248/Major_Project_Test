@@ -13,6 +13,7 @@ const createSale = async (req, res) => {
       typeof transaction_id === 'string' && transaction_id.trim()
         ? transaction_id.trim()
         : `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const pendingNotifications = [];
 
     if (!product_id || !qty || qty <= 0) {
       return res.status(400).json({ success: false, message: "Valid product_id and quantity (> 0) are required" });
@@ -63,10 +64,22 @@ const createSale = async (req, res) => {
     const { stock_quantity: updatedStock, reorder_level, name: productName } = updatedProduct;
 
     if (updatedStock <= reorder_level) {
-      await createNotification(
-        `Low stock alert: '${productName}' has only ${updatedStock} units remaining. Reorder level is ${reorder_level}.`,
-        "staff"
-      );
+      pendingNotifications.push({
+        message: `Low stock alert: '${productName}' has only ${updatedStock} units remaining. Reorder level is ${reorder_level}.`,
+        role: "staff",
+        alert: {
+          category: "low_stock",
+          priority: "warning",
+          title: `Low stock: ${productName}`,
+          deduplicationKey: `low_stock:product:${Number(product_id)}`,
+          productId: Number(product_id),
+          metadata: {
+            stock_quantity: Number(updatedStock),
+            reorder_level: Number(reorder_level),
+            reorder_quantity: Math.max(Number(reorder_level) - Number(updatedStock), 0)
+          }
+        }
+      });
     }
 
     const averageResult = await client.query(
@@ -77,13 +90,32 @@ const createSale = async (req, res) => {
     const spikeThreshold = Math.max(10, Math.ceil(avgQuantity * 2));
 
     if (qty >= spikeThreshold) {
-      await createNotification(
-        `Large sale spike detected for '${productName}': ${qty} units sold in a single transaction.`,
-        "admin"
-      );
+      pendingNotifications.push({
+        message: `Large sale spike detected for '${productName}': ${qty} units sold in a single transaction.`,
+        role: "admin",
+        alert: {
+          category: "demand_spike",
+          priority: "warning",
+          title: `Demand increase: ${productName}`,
+          deduplicationKey: `demand_spike:product:${Number(product_id)}`,
+          productId: Number(product_id),
+          metadata: {
+            stock_quantity: Number(updatedStock),
+            sale_quantity: qty,
+            average_quantity: avgQuantity
+          }
+        }
+      });
     }
 
     await client.query("COMMIT");
+    for (const notification of pendingNotifications) {
+      await createNotification(
+        notification.message,
+        notification.role,
+        notification.alert
+      );
+    }
 
     res.status(201).json({
       success: true,

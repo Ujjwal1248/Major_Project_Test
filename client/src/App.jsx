@@ -25,6 +25,8 @@ const CompanyProfile = lazy(() => import('./pages/CompanyProfile'))
 const CompetitivePricing = lazy(() => import('./pages/CompetitivePricing'))
 const Purchasing = lazy(() => import('./pages/Purchasing'))
 const BusinessAssistant = lazy(() => import('./pages/BusinessAssistant'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const NotificationSettings = lazy(() => import('./pages/NotificationSettings'))
 
 function SuspendedPage({ component: Page, compact = false }) {
   return (
@@ -109,6 +111,8 @@ function App() {
             <Route path="/competitive-pricing/:productId" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={CompetitivePricing} /></ModernDashboardLayout></ProtectedRoute>} />
             <Route path="/purchasing" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={Purchasing} /></ModernDashboardLayout></ProtectedRoute>} />
             <Route path="/business-assistant" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={BusinessAssistant} /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute allowedRoles={['admin', 'staff']}><ModernDashboardLayout><SuspendedPage component={Notifications} /></ModernDashboardLayout></ProtectedRoute>} />
+            <Route path="/notification-settings" element={<ProtectedRoute allowedRoles={['admin']}><ModernDashboardLayout><SuspendedPage component={NotificationSettings} /></ModernDashboardLayout></ProtectedRoute>} />
 
             {/* Client Routes */}
             <Route

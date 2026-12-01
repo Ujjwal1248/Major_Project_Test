@@ -13,6 +13,8 @@ import {
   Menu,
   X,
   Bell,
+  BellRing,
+  Settings,
   User,
   ChevronDown,
   Zap,
@@ -85,6 +87,8 @@ export function ModernDashboardLayout({ children }) {
     const items = {
       admin: [
         { icon: LayoutDashboard, label: 'Dashboard',      path: '/admin',           group: 'Overview' },
+        { icon: BellRing,       label: 'Notification Center', path: '/notifications', group: 'Overview' },
+        { icon: Settings,       label: 'Notification settings', path: '/notification-settings', group: 'Overview' },
         { icon: BarChart3,       label: 'Analytics',      path: '/analytics',       group: 'Insights' },
         { icon: Tags,            label: 'Competitive Pricing', path: '/competitive-pricing', group: 'Insights' },
         { icon: FileText,        label: 'Reports',        path: '/reports',         group: 'Insights' },
@@ -100,6 +104,7 @@ export function ModernDashboardLayout({ children }) {
       ],
       staff: [
         { icon: LayoutDashboard,  label: 'Dashboard',    path: '/staff',           group: 'Overview' },
+        { icon: BellRing,         label: 'Notification Center', path: '/notifications', group: 'Overview' },
         { icon: Building2,        label: 'Company',      path: '/company-profile', group: 'Operations' },
         { icon: Bot,              label: 'Business Assistant', path: '/business-assistant', group: 'Operations' },
         { icon: Tags,              label: 'Competitive Pricing', path: '/competitive-pricing', group: 'Operations' },
@@ -144,14 +149,16 @@ export function ModernDashboardLayout({ children }) {
   const [notifications, setNotifications] = useState([])
   const [notificationsLoading, setNotificationsLoading] = useState(false)
   const [notificationsError, setNotificationsError] = useState('')
-  const unreadCount = notifications.filter(n => !n.is_read).length
+  const [unreadCount, setUnreadCount] = useState(0)
 
   const fetchNotifications = async () => {
+    if (!['admin', 'staff'].includes(user.role)) return
     try {
       setNotificationsLoading(true)
       setNotificationsError('')
       const response = await api.get('/notifications')
       setNotifications((response.data.notifications || []).slice(0, 10))
+      setUnreadCount(Number(response.data.unread_count || 0))
     } catch (error) {
       setNotificationsError('Notifications could not be loaded.')
     } finally {
@@ -161,7 +168,7 @@ export function ModernDashboardLayout({ children }) {
 
   useEffect(() => {
     fetchNotifications()
-  }, [])
+  }, [location.pathname])
 
   useEffect(() => {
     if (!notificationsOpen) return
@@ -174,6 +181,7 @@ export function ModernDashboardLayout({ children }) {
     try {
       await api.put(`/notifications/${id}/read`)
       setNotifications(current => current.map(item => item.id === id ? { ...item, is_read: true } : item))
+      setUnreadCount(current => Math.max(0, current - 1))
     } catch {
       setNotificationsError('Notification could not be updated.')
     }
@@ -183,6 +191,7 @@ export function ModernDashboardLayout({ children }) {
     try {
       await api.put('/notifications/read-all')
       setNotifications(current => current.map(item => ({ ...item, is_read: true })))
+      setUnreadCount(0)
     } catch {
       setNotificationsError('Notifications could not be updated.')
     }
@@ -190,7 +199,7 @@ export function ModernDashboardLayout({ children }) {
 
   const notificationType = (message) => {
     const text = String(message || '').toLowerCase()
-    if (text.includes('low stock') || text.includes('expiry') || text.includes('alert')) return 'warning'
+    if (text.includes('low stock') || text.includes('expiry') || text.includes('alert') || text.includes('critical') || text.includes('stockout') || text.includes('overdue')) return 'warning'
     if (text.includes('order') || text.includes('sale') || text.includes('success')) return 'success'
     return 'info'
   }
@@ -438,7 +447,7 @@ export function ModernDashboardLayout({ children }) {
               </button>
 
               {/* Notifications */}
-              <div className="relative" ref={notificationsRef}>
+              <div className={user.role === 'customer' ? 'hidden' : 'relative'} ref={notificationsRef}>
                 <button
                   onClick={() => setNotificationsOpen(!notificationsOpen)}
                   className="btn-icon relative"
@@ -487,10 +496,10 @@ export function ModernDashboardLayout({ children }) {
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-sm font-medium text-gray-900 dark:text-slate-100 truncate">{notificationTitle(n.message)}</p>
+                                <p className="text-sm font-medium text-gray-900 dark:text-slate-100 truncate">{n.title || notificationTitle(n.message)}</p>
                                 {!n.is_read && <div className="w-1.5 h-1.5 bg-primary-500 rounded-full flex-shrink-0" />}
                               </div>
-                              <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.message}</p>
+                              <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.message || ''}</p>
                               <p className="text-[10px] text-gray-400 dark:text-slate-500 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                             </div>
                           </div>
@@ -499,9 +508,14 @@ export function ModernDashboardLayout({ children }) {
                         )}
                       </div>
                       <div className="px-4 py-3 border-t border-gray-100 dark:border-slate-700">
-                        <button onClick={markAllNotificationsRead} disabled={!unreadCount} className="text-xs text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700 dark:hover:text-primary-300 disabled:opacity-50 transition-colors">
-                          Mark all as read
-                        </button>
+                        <div className="flex items-center justify-between gap-3">
+                          <button onClick={markAllNotificationsRead} disabled={!unreadCount} className="text-xs text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700 dark:hover:text-primary-300 disabled:opacity-50 transition-colors">
+                            Mark all as read
+                          </button>
+                          <button onClick={() => { navigate('/notifications'); setNotificationsOpen(false) }} className="text-xs text-primary-600 dark:text-primary-400 font-semibold hover:text-primary-700 dark:hover:text-primary-300 transition-colors">
+                            View Notification Center
+                          </button>
+                        </div>
                       </div>
                     </motion.div>
                   )}
@@ -561,6 +575,12 @@ export function ModernDashboardLayout({ children }) {
                       <div className="p-1.5">
                         {[
                           { icon: User, label: 'My Profile', path: '/profile' },
+                          ...(user.role === 'admin' || user.role === 'staff')
+                            ? [{ icon: BellRing, label: 'Notification Center', path: '/notifications' }]
+                            : [],
+                          ...(user.role === 'admin')
+                            ? [{ icon: Settings, label: 'Notification settings', path: '/notification-settings' }]
+                            : [],
                           ...(user.role === 'admin' || user.role === 'staff')
                             ? [{ icon: Building2, label: 'Company Profile', path: '/company-profile' }]
                             : [],

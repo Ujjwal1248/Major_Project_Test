@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { AlertTriangle, Eye, FilePlus2, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Trash2, Truck, X } from 'lucide-react'
 import api from '../api/axios'
 import { useToast } from '../components/Toast'
@@ -18,6 +19,7 @@ const emptySupplier = () => ({
 })
 
 function Purchasing() {
+  const location = useLocation()
   const toast = useToast()
   const toastRef = useRef(toast)
   toastRef.current = toast
@@ -65,6 +67,15 @@ function Purchasing() {
   }, [filterStatus, search])
 
   useEffect(() => { loadData() }, [loadData])
+
+  useEffect(() => {
+    const orderId = Number(new URLSearchParams(location.search).get('order'))
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) return
+    setTab('orders')
+    api.get(`/purchasing/purchase-orders/${orderId}`)
+      .then((response) => setOrderDetails(response.data.purchase_order))
+      .catch((error) => toastRef.current.error(errorMessage(error)))
+  }, [location.search])
 
   const visibleRecommendations = useMemo(() => recommendations.filter((item) =>
     item.low_stock || item.slow_moving || item.excess_quantity > 0

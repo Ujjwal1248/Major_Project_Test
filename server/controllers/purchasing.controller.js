@@ -9,6 +9,7 @@ const {
 } = require('../utils/purchase-order-workflow');
 const { getDatasetSignature } = require('./forecast-jobs.controller');
 const { createBatch } = require('../utils/inventory-batches');
+const { purchaseOrderStatusChanged } = require('./notification.controller');
 
 const VALID_STATUSES = new Set([
   'draft', 'pending', 'approved', 'partially_received', 'received', 'cancelled'
@@ -414,6 +415,19 @@ const updatePurchaseOrder = async (req, res) => {
     );
     await replaceOrderItems(client, orderId, items, validated.products);
     await client.query('COMMIT');
+    try {
+      await purchaseOrderStatusChanged({
+        orderId,
+        oldStatus: order.rows[0].status,
+        newStatus: nextStatus,
+        userId: req.user.id
+      });
+    } catch (notificationError) {
+      logger.warn('Purchase order status notification could not be recorded', {
+        orderId,
+        errorCode: notificationError.code || 'NOTIFICATION_EVENT_ERROR'
+      });
+    }
     return res.json({ success: true, purchase_order: await getOrderDetails(pool, orderId) });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -583,6 +597,19 @@ const receivePurchaseOrder = async (req, res) => {
       [nextStatus, orderId]
     );
     await client.query('COMMIT');
+    try {
+      await purchaseOrderStatusChanged({
+        orderId,
+        oldStatus: orderResult.rows[0].status,
+        newStatus: nextStatus,
+        userId: req.user.id
+      });
+    } catch (notificationError) {
+      logger.warn('Purchase order receipt notification could not be recorded', {
+        orderId,
+        errorCode: notificationError.code || 'NOTIFICATION_EVENT_ERROR'
+      });
+    }
     await delPattern('products:*');
     await delPattern('dashboard:stats');
     return res.status(201).json({

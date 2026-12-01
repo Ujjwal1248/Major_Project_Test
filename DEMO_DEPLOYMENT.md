@@ -214,6 +214,15 @@ Open the API service's **Environment** settings and add:
 | `ML_SERVICE_URL` | ML service's internal URL, if deploying ML |
 | `CORS_ORIGIN` | Add the frontend origin after Part 5 |
 | `NODE_ENV` | Initially use `development` only for the demo-account setup below |
+| `FRONTEND_URL` | Production frontend origin used by notification links |
+| `EMAIL_PROVIDER` | `gmail` for Gmail SMTP; set `resend` only when intentionally selected |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Optional Gmail SMTP; `SMTP_PASS` is a Google App Password |
+| `NOTIFICATIONS_INLINE_WORKER_ENABLED` | Defaults to `true`; set `false` only with a dedicated worker |
+| `NOTIFICATIONS_WORKER_INTERVAL_MS` | Optional polling interval; defaults to `30000` |
+| `NOTIFICATIONS_DEMO_MODE` | Set `true` to simulate sends without contacting providers |
+| `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Optional Resend provider; never required for notifications |
+| `WHATSAPP_ENABLED` | Keep `false` unless intentionally configuring the Cloud API |
+| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_TEMPLATE_NAME` | Optional server-only settings; WhatsApp messages may incur Meta charges |
 
 Generate `JWT_SECRET` with `openssl rand -hex 32` on macOS/Linux or the
 PowerShell command in Part 2. Store it only in Render's API environment
@@ -248,6 +257,38 @@ Optional integrations:
   test-mode payment flow. The project does not treat an unconfigured payment
   as successful.
 - Redis is optional and is not required for a basic demo.
+
+### Configure free-first notifications
+
+The API applies the notification schema migration during startup. This
+application is single-shop: notification preferences and recipients use the
+configured shop record; inventory itself is not multi-tenant.
+
+For Gmail delivery, enable 2-Step Verification and create a Google App
+Password. Set `EMAIL_PROVIDER=gmail`, `SMTP_HOST=smtp.gmail.com`,
+`SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS` (the App
+Password), `SMTP_FROM`, and `FRONTEND_URL` in the API environment. Gmail
+quotas/rate limits apply. A provider acceptance is recorded as **sent**; it
+does not prove inbox delivery.
+
+Resend is optional: set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and
+`RESEND_FROM_EMAIL` only if you choose it and have verified its sender.
+WhatsApp Cloud API stays off by default. It requires the explicit
+`WHATSAPP_ENABLED=true` server flag, phone-number ID, access token, an
+approved nine-parameter body template, and an owner-confirmed opt-in. Meta
+pricing may apply. The free manual WhatsApp action opens a prefilled `wa.me`
+link; it does not send automatically.
+
+The API runs the persistent notification worker inline by default, supporting
+this single-service demo. If the platform offers a dedicated worker, run
+`npm run notifications:worker` from the `server` root directory (or
+`npm run notifications:worker --prefix server` from the repository root)
+against the same database and set `NOTIFICATIONS_INLINE_WORKER_ENABLED=false`
+on the API. Database claims are idempotent across worker instances. Check
+`/health/notifications` for the worker heartbeat. Notification preferences are
+admin-only; the owner can add and verify recipients, configure digest
+sections/timezone and alert delivery modes, run a test email, and queue a
+daily report.
 
 ### First start: create the demo accounts
 

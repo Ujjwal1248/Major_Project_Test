@@ -31,6 +31,7 @@ const businessAssistantRoutes = require("./routes/business-assistant.routes");
 const customerShoppingRoutes = require("./routes/customer-shopping.routes");
 const inventoryIntelligenceRoutes = require("./routes/inventory-intelligence.routes");
 const { runForecastWorker } = require("./controllers/forecast-jobs.controller");
+const { runNotificationWorker } = require("./services/notification-worker");
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger');
 const app = express();
@@ -299,6 +300,13 @@ const startServer = async () => {
   }
 
   try {
+    await pool.ensureNotificationSystemTables();
+    logger.info('Notification preferences, events, and delivery tables verified successfully');
+  } catch (err) {
+    logger.error('Notification system initialization failed', { error: err.message });
+  }
+
+  try {
     await pool.ensureProductDescriptionColumn();
     logger.info('Product descriptions verified successfully');
   } catch (err) {
@@ -322,6 +330,24 @@ const startServer = async () => {
     });
   }, Number(process.env.FORECAST_WORKER_INTERVAL_MS || 2000));
   forecastWorker.unref();
+
+  if (process.env.NOTIFICATIONS_INLINE_WORKER_ENABLED !== 'false') {
+    const notificationWorkerInterval = Math.max(
+      10000,
+      Number(process.env.NOTIFICATIONS_WORKER_INTERVAL_MS || 30000)
+    );
+    const runNotificationTick = () => {
+      runNotificationWorker().catch((error) => {
+        logger.error('Notification worker tick failed', {
+          errorCode: error.code || 'NOTIFICATION_WORKER_ERROR',
+          message: error.message
+        });
+      });
+    };
+    runNotificationTick();
+    const notificationWorker = setInterval(runNotificationTick, notificationWorkerInterval);
+    notificationWorker.unref();
+  }
 };
 
 startServer();

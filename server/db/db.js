@@ -285,6 +285,14 @@ const ensureInventoryIntelligenceTables = async () => {
   await pool.query(migration);
 };
 
+const ensureNotificationSystemTables = async () => {
+  const migration = fs.readFileSync(
+    path.join(__dirname, "migrations", "006_notification_system.sql"),
+    "utf8"
+  );
+  await pool.query(migration);
+};
+
 pool.ensureProductDescriptionColumn = ensureProductDescriptionColumn;
 pool.ensureShopDetailsTable = ensureShopDetailsTable;
 pool.ensureSalesTransactionColumn = ensureSalesTransactionColumn;
@@ -295,6 +303,7 @@ pool.ensurePriceHistoryTable = ensurePriceHistoryTable;
 pool.ensureCustomerPurchaseTables = ensureCustomerPurchaseTables;
 pool.ensureSupplierPurchaseTables = ensureSupplierPurchaseTables;
 pool.ensureInventoryIntelligenceTables = ensureInventoryIntelligenceTables;
+pool.ensureNotificationSystemTables = ensureNotificationSystemTables;
 
 pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL Connected Successfully ✅"))
