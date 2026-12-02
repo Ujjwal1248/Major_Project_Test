@@ -1,7 +1,7 @@
 import os
 import hashlib
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import date, datetime, timedelta, timezone
 
 from dotenv import load_dotenv
@@ -25,6 +25,7 @@ from forecasting import (
     forecast_product,
     estimate_historical_event_effect,
 )
+from inventory_simulator import simulate_inventory
 
 app = FastAPI(title="IntelliStock ML Service")
 
@@ -50,6 +51,237 @@ def root():
 @app.head("/health")
 def health():
     return {"status": "ok", "service": "orvix-ml"}
+
+
+class InventorySimulationRequest(BaseModel):
+    product_ids: List[int]
+    horizon_days: int
+    demand_change_percent: float = 0
+    delivery_delay_days: int = 0
+    additional_order_quantity: int = 0
+
+
+@app.get("/inventory-simulator/catalog")
+def inventory_simulator_catalog(_auth=Depends(require_api_key)):
+    products = pd.read_sql(
+        text(
+            """
+            SELECT p.id, p.name, p.sku, p.category, p.stock_quantity,
+                   p.reorder_level, p.cost_price, p.selling_price,
+                   p.discount_percentage, lead.lead_time_days
+            FROM products p
+            LEFT JOIN LATERAL (
+              SELECT COALESCE(sp.lead_time_days, supplier.lead_time_days) AS lead_time_days,
+                     sp.unit_cost AS supplier_unit_cost
+              FROM supplier_products sp
+              JOIN suppliers supplier ON supplier.id = sp.supplier_id
+              WHERE sp.product_id = p.id AND sp.available = TRUE
+              ORDER BY sp.unit_cost, COALESCE(sp.lead_time_days, supplier.lead_time_days)
+              LIMIT 1
+            ) lead ON TRUE
+            WHERE p.is_active = TRUE
+            ORDER BY p.category NULLS LAST, p.name, p.id
+            LIMIT 5000
+            """
+        ),
+        engine,
+    )
+    product_rows = products.to_dict(orient="records")
+    categories = sorted({
+        str(product["category"]).strip()
+        for product in product_rows
+        if product.get("category") and str(product["category"]).strip()
+    })
+    return {"products": product_rows, "categories": categories}
+
+
+@app.post("/inventory-simulator/simulate")
+def run_inventory_simulation(
+    request: InventorySimulationRequest,
+    _auth=Depends(require_api_key),
+):
+    if not request.product_ids or len(request.product_ids) > 100:
+        raise HTTPException(
+            status_code=422,
+            detail="Select between 1 and 100 products for simulation.",
+        )
+    if len(set(request.product_ids)) != len(request.product_ids) or any(
+        product_id <= 0 for product_id in request.product_ids
+    ):
+        raise HTTPException(status_code=422, detail="Product identifiers must be unique positive integers.")
+    if request.horizon_days not in (7, 14, 30, 60):
+        raise HTTPException(status_code=422, detail="horizon_days must be 7, 14, 30, or 60.")
+    if (
+        not np.isfinite(request.demand_change_percent)
+        or request.demand_change_percent < -100
+        or request.demand_change_percent > 1000
+        or request.delivery_delay_days < 0
+        or request.delivery_delay_days > 3650
+        or request.additional_order_quantity < 0
+        or request.additional_order_quantity > 2147483647
+    ):
+        raise HTTPException(status_code=422, detail="Scenario controls are outside supported limits.")
+
+    as_of_value = pd.read_sql(
+        text("SELECT CURRENT_DATE AS as_of"),
+        engine,
+    ).iloc[0]["as_of"]
+    as_of = pd.Timestamp(as_of_value).date()
+    products = pd.read_sql(
+        text(
+            """
+            SELECT p.id, p.name, p.sku, p.category, p.stock_quantity,
+                   p.reorder_level, p.expiry_date, p.cost_price, p.selling_price,
+                   p.discount_percentage, lead.lead_time_days,
+                   lead.supplier_unit_cost
+            FROM products p
+            LEFT JOIN LATERAL (
+              SELECT COALESCE(sp.lead_time_days, supplier.lead_time_days) AS lead_time_days,
+                     sp.unit_cost AS supplier_unit_cost
+              FROM supplier_products sp
+              JOIN suppliers supplier ON supplier.id = sp.supplier_id
+              WHERE sp.product_id = p.id AND sp.available = TRUE
+              ORDER BY sp.unit_cost, COALESCE(sp.lead_time_days, supplier.lead_time_days)
+              LIMIT 1
+            ) lead ON TRUE
+            WHERE p.is_active = TRUE AND p.id = ANY(:product_ids)
+            ORDER BY p.name, p.id
+            """
+        ),
+        engine,
+        params={"product_ids": request.product_ids},
+    ).to_dict(orient="records")
+    if len(products) != len(request.product_ids):
+        raise HTTPException(status_code=404, detail="One or more selected products are unavailable.")
+
+    product_ids = [int(product["id"]) for product in products]
+    forecast_rows = pd.read_sql(
+        text(
+            """
+            SELECT r.product_id, r.daily_values, r.generated_at, r.method
+            FROM forecast_results r
+            JOIN forecast_jobs j ON j.id = r.job_id AND j.status = 'completed'
+            WHERE r.product_id = ANY(:product_ids)
+              AND r.horizon_days >= :horizon_days
+            ORDER BY r.product_id, r.generated_at DESC, r.job_id DESC
+            """
+        ),
+        engine,
+        params={
+            "product_ids": product_ids,
+            "horizon_days": request.horizon_days,
+        },
+    ).to_dict(orient="records")
+    forecasts = {}
+    forecast_metadata = {}
+    for row in forecast_rows:
+        product_id = int(row["product_id"])
+        if product_id in forecasts:
+            continue
+        daily_values = row["daily_values"] or []
+        if len(daily_values) < request.horizon_days:
+            continue
+        selected_values = daily_values[:request.horizon_days]
+        try:
+            forecast_dates = [
+                date.fromisoformat(str(value["date"])[:10])
+                for value in selected_values
+            ]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if any(
+            forecast_dates[index] != as_of + timedelta(days=index + 1)
+            for index in range(request.horizon_days)
+        ):
+            continue
+        forecasts[product_id] = selected_values
+        forecast_metadata[product_id] = {
+            "generated_at": row["generated_at"].isoformat()
+            if hasattr(row["generated_at"], "isoformat") else str(row["generated_at"]),
+            "method": row["method"],
+        }
+
+    missing_forecasts = [
+        product["name"]
+        for product in products
+        if int(product["id"]) not in forecasts
+    ]
+    if missing_forecasts:
+        names = ", ".join(missing_forecasts[:5])
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"No current stored forecast covers {request.horizon_days} days "
+                f"for: {names}. Generate a current forecast first."
+            ),
+        )
+    for product in products:
+        metadata = forecast_metadata[int(product["id"])]
+        product["forecast_generated_at"] = metadata["generated_at"]
+        product["forecast_method"] = metadata["method"]
+
+    batches = pd.read_sql(
+        text(
+            """
+            SELECT id, product_id, expiry_date, received_at,
+                   quantity_remaining, unit_cost
+            FROM inventory_batches
+            WHERE product_id = ANY(:product_ids) AND quantity_remaining > 0
+            ORDER BY product_id, expiry_date ASC NULLS LAST, received_at, id
+            """
+        ),
+        engine,
+        params={"product_ids": product_ids},
+    )
+    batch_map = {
+        product_id: rows.drop(columns=["product_id"]).to_dict(orient="records")
+        for product_id, rows in batches.groupby("product_id")
+    } if not batches.empty else {}
+
+    incoming = pd.read_sql(
+        text(
+            """
+            SELECT poi.product_id,
+                   (poi.quantity - poi.received_quantity)::integer AS quantity_remaining,
+                   COALESCE(
+                     po.expected_delivery_date,
+                     po.created_at::date
+                       + COALESCE(sp.lead_time_days, supplier.lead_time_days)
+                   ) AS expected_delivery_date,
+                   poi.unit_cost
+            FROM purchase_order_items poi
+            JOIN purchase_orders po ON po.id = poi.purchase_order_id
+            LEFT JOIN suppliers supplier ON supplier.id = po.supplier_id
+            LEFT JOIN supplier_products sp
+              ON sp.supplier_id = po.supplier_id AND sp.product_id = poi.product_id
+            WHERE poi.product_id = ANY(:product_ids)
+              AND po.status IN ('pending', 'approved', 'partially_received')
+              AND poi.quantity > poi.received_quantity
+            ORDER BY poi.product_id, expected_delivery_date, po.id, poi.id
+            """
+        ),
+        engine,
+        params={"product_ids": product_ids},
+    )
+    incoming_map = {
+        product_id: rows.drop(columns=["product_id"]).to_dict(orient="records")
+        for product_id, rows in incoming.groupby("product_id")
+    } if not incoming.empty else {}
+
+    try:
+        return simulate_inventory(
+            products,
+            forecasts,
+            batch_map,
+            incoming_map,
+            horizon_days=request.horizon_days,
+            as_of=as_of,
+            demand_change_percent=request.demand_change_percent,
+            delivery_delay_days=request.delivery_delay_days,
+            additional_order_quantity=request.additional_order_quantity,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 # ── Sales data preview ────────────────────────────────────────────────────────

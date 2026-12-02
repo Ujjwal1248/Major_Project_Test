@@ -18,6 +18,7 @@ const PurchaseApproval = lazy(() => import('./pages/PurchaseApproval'))
 const Products = lazy(() => import('./pages/Products'))
 const Inventory = lazy(() => import('./pages/Inventory'))
 const InventoryIntelligence = lazy(() => import('./pages/InventoryIntelligence'))
+const InventorySimulator = lazy(() => import('./pages/InventorySimulator'))
 const Analytics = lazy(() => import('./pages/Analytics'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Profile = lazy(() => import('./pages/Profile'))
@@ -104,6 +105,14 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['admin', 'staff']}>
                   <ModernDashboardLayout><SuspendedPage component={InventoryIntelligence} /></ModernDashboardLayout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/inventory-simulator"
+              element={
+                <ProtectedRoute allowedRoles={['admin']}>
+                  <ModernDashboardLayout><SuspendedPage component={InventorySimulator} /></ModernDashboardLayout>
                 </ProtectedRoute>
               }
             />

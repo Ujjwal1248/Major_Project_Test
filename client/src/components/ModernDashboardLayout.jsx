@@ -30,6 +30,7 @@ import {
   Truck,
   Bot,
   BrainCircuit,
+  Activity,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react'
@@ -101,6 +102,7 @@ export function ModernDashboardLayout({ children }) {
         { icon: ShoppingCart,    label: 'Billing / POS',  path: '/billing',         group: 'Operations' },
         { icon: SlidersHorizontal,label:'Inventory',      path: '/inventory',       group: 'Operations' },
         { icon: BrainCircuit,    label: 'Inventory intelligence', path: '/inventory-intelligence', group: 'Insights' },
+        { icon: Activity,        label: 'Inventory simulator', path: '/inventory-simulator', group: 'Insights' },
       ],
       staff: [
         { icon: LayoutDashboard,  label: 'Dashboard',    path: '/staff',           group: 'Overview' },

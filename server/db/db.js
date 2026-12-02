@@ -286,6 +286,14 @@ const ensureInventoryIntelligenceTables = async () => {
   await pool.query(migration);
 };
 
+const ensureInventorySimulatorTables = async () => {
+  const migration = fs.readFileSync(
+    path.join(__dirname, "migrations", "010_inventory_simulator_scenarios.sql"),
+    "utf8"
+  );
+  await pool.query(migration);
+};
+
 const ensureNotificationSystemTables = async () => {
   const migration = fs.readFileSync(
     path.join(__dirname, "migrations", "006_notification_system.sql"),
@@ -314,6 +322,7 @@ pool.ensurePriceHistoryTable = ensurePriceHistoryTable;
 pool.ensureCustomerPurchaseTables = ensureCustomerPurchaseTables;
 pool.ensureSupplierPurchaseTables = ensureSupplierPurchaseTables;
 pool.ensureInventoryIntelligenceTables = ensureInventoryIntelligenceTables;
+pool.ensureInventorySimulatorTables = ensureInventorySimulatorTables;
 pool.ensureNotificationSystemTables = ensureNotificationSystemTables;
 
 pool.query("SELECT 1")

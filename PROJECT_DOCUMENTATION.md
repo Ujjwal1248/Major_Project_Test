@@ -1,7 +1,7 @@
 # IntelliStock / Orvix — Technical Project Reference
 
 > **Scope and evidence.** This reference describes the checked-out source in
-> this repository as inspected on 2026-12-01. Source code, route definitions,
+> this repository as inspected on 2026-12-02. Source code, route definitions,
 > SQL, package manifests, and existing tests are the primary evidence;
 > README/setup text is treated as supporting material. Statements labelled
 > **Verified** are directly supported by code or configuration. **Review
@@ -21,6 +21,8 @@
   match the client and server implementation.
 - Documented the recipient-controlled notification system, delivery worker,
   provider setup, and its single-shop boundary.
+- Added the admin-only, read-only inventory what-if simulator, its saved
+  scenario API/table, forecast and FEFO data requirements, and focused tests.
 - Updated the audit date and retained source-linked findings so follow-on
   developers can distinguish implemented behavior from policy risks.
 
@@ -142,6 +144,7 @@ listed in [Features](#6-features).
 | `/admin` | Admin | Main management dashboard |
 | `/staff` | Admin, staff | Staff operations dashboard |
 | `/products`, `/inventory` | Admin, staff | Catalog and stock management |
+| `/inventory-simulator` | Admin | Forecast-driven, read-only inventory what-if scenarios |
 | `/billing`, `/sales`, `/purchase-requests` | Admin, staff | POS, sales history and customer purchase approval |
 | `/competitive-pricing`, `/purchasing`, `/business-assistant` | Admin, staff | Pricing research, supplier purchasing and AI assistant |
 | `/notifications` | Admin, staff | Shop notification center, actions, delivery history and export |
@@ -244,6 +247,7 @@ initializers:
 | `inventory_batches` | Batch-level receipt date, optional expiry/supplier/receipt link, received and remaining quantity, and unit purchase cost. |
 | `inventory_batch_movements` | Signed stock ledger for receipts, FEFO sales/reservations, releases, adjustments, returns, and recorded wastage; reversal links prevent duplicate reversals. |
 | `inventory_returns`, `inventory_return_items` | Invoice-linked return records, returned quantities/disposition, and source-batch/cost references. |
+| `inventory_simulator_scenarios` | Admin-owned simulator configuration and server-calculated result snapshots. |
 
 `schema.sql` is not the complete runtime schema. Initial setup also needs
 `add-shop-and-customers.sql`; audit schema has its own script. The API creates
@@ -288,6 +292,7 @@ payload schemas and response examples are available through Swagger at
 | `/purchase-requests` | Customer request submission/list/payment; staff approval/rejection/cancel; webhook | Customer or staff/admin by operation; signed Razorpay webhook is public at the route layer. |
 | `/purchasing` | Supplier CRUD, purchase orders, submit/approve/cancel transitions, idempotent partial receipts, reports, and replenishment recommendations | Staff/admin. |
 | `/inventory-intelligence` | Batch aging/forecast overview, actual batch-wastage recording, and invoice-linked inventory returns | Staff/admin. |
+| `/inventory-simulator` | Product catalog, what-if simulation, and saved scenario snapshots/comparison | Admin only; simulation calls FastAPI with the server-side ML API key. |
 | `/business-assistant` | Natural-language, allowlisted sales/inventory/product/profit/reorder queries with structured verified results | Admin/staff; profit and slow-moving product tools are admin-only. |
 | `/customer-shopping` | Product chat, signed product-result context, and backend-validated cart snapshots | Authenticated customer only; cart changes are returned to the existing client cart and do not write inventory. |
 | `/competitive-pricing` | Search actor prices and update a product price | Staff/admin. |
@@ -484,6 +489,49 @@ Implementation: [server/controllers/purchasing.controller.js](server/controllers
 [server/utils/replenishment.js](server/utils/replenishment.js),
 [server/routes/purchasing.routes.js](server/routes/purchasing.routes.js), and
 [server/db/migrations/003_supplier_purchase_orders.sql](server/db/migrations/003_supplier_purchase_orders.sql).
+
+### Inventory What-If Simulator
+
+- The admin page is `/inventory-simulator`. It accepts selected products,
+  demand change, supplier delivery delay, hypothetical add-on units per
+  selected product, and 7/14/30/60-day periods. Saved snapshots are scoped to
+  the authenticated admin.
+- `GET /api/inventory-simulator/catalog` returns active products and their
+  preferred available supplier lead time. `POST
+  /api/inventory-simulator/simulate` runs a projection.
+  `POST /api/inventory-simulator/explain` re-runs the calculation and requests
+  an explanation of those verified results. `GET
+  /api/inventory-simulator/scenarios` lists saved snapshots; `POST
+  /api/inventory-simulator/scenarios` re-runs and saves a verified result.
+  These Express routes require an admin JWT. Express calls the protected
+  FastAPI endpoints `/inventory-simulator/catalog` and
+  `/inventory-simulator/simulate` using the server-side `ML_API_KEY`.
+- The Python simulation uses dated daily values from the latest completed
+  `forecast_results`, current product price/discount/cost, inventory batches,
+  FEFO eligibility and costs, open purchase-order quantities/expected dates,
+  and supplier lead times. It calculates daily opening/closing stock,
+  deliveries, demand, sales/lost demand, expiry wastage, revenue/profit,
+  inventory valuation/turnover, stockout exposure and reorder suggestions.
+- Baseline and scenario are calculated separately. The additional order is
+  hypothetical, arrives after supplier lead time plus scenario delay, and
+  does not create a purchase order. Simulation code does not write inventory,
+  batch, movement, or order records. Only the explicit save endpoint writes a
+  user-owned scenario snapshot.
+- Missing/stale stored forecast coverage, unavailable lead time for a
+  hypothetical order, and tracked-batch quantities exceeding product stock
+  produce an explicit error rather than fabricated values. The existing
+  forecast-job generator accepts 7/15/30/90 days; 14- and 60-day simulations
+  need a stored 15- or 90-day forecast respectively. The optional qualitative
+  explanation uses the existing Groq or Gemini provider and only server-
+  calculated result summaries; the displayed metrics remain authoritative.
+  No new model or Monte Carlo probability is used.
+
+Implementation: [client/src/pages/InventorySimulator.jsx](client/src/pages/InventorySimulator.jsx),
+[client/src/api/inventorySimulatorService.js](client/src/api/inventorySimulatorService.js),
+[server/controllers/inventory-simulator.controller.js](server/controllers/inventory-simulator.controller.js),
+[server/routes/inventory-simulator.routes.js](server/routes/inventory-simulator.routes.js),
+[ml-service/inventory_simulator.py](ml-service/inventory_simulator.py), and
+[server/db/migrations/010_inventory_simulator_scenarios.sql](server/db/migrations/010_inventory_simulator_scenarios.sql).
 
 ### AI Business Assistant
 
@@ -770,8 +818,10 @@ review the generated configuration before use.
 - Backend: `npm test --prefix server` (Node's built-in test runner).
 - Inventory intelligence focused tests:
   `node --test server/tests/inventory-intelligence.test.js server/tests/inventory-intelligence-routes.test.js server/tests/inventory-batch-workflows.test.js server/tests/uci-online-retail.test.js`.
+- Simulator route/AI explanation tests:
+  `node --test server/tests/inventory-simulator-routes.test.js`.
 - Client: `npm run lint --prefix client`; `npm run build --prefix client`.
-- ML: from `ml-service`, `python -m unittest test_forecasting.py`.
+- ML: from `ml-service`, `python -m unittest test_forecasting.py test_inventory_simulator.py`.
 - Manual API schemas/workflows: Swagger and [TESTING_GUIDE.md](TESTING_GUIDE.md).
 
 On 2026-12-01, before the email service retirement, the backend suite passed

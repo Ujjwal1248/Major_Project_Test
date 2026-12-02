@@ -30,6 +30,7 @@ const purchasingRoutes = require("./routes/purchasing.routes");
 const businessAssistantRoutes = require("./routes/business-assistant.routes");
 const customerShoppingRoutes = require("./routes/customer-shopping.routes");
 const inventoryIntelligenceRoutes = require("./routes/inventory-intelligence.routes");
+const inventorySimulatorRoutes = require("./routes/inventory-simulator.routes");
 const { runForecastWorker } = require("./controllers/forecast-jobs.controller");
 const {
   runNotificationQueueWorker,
@@ -132,6 +133,7 @@ app.use("/api/purchasing", purchasingRoutes);
 app.use("/api/business-assistant", businessAssistantRoutes);
 app.use("/api/customer-shopping", customerShoppingRoutes);
 app.use("/api/inventory-intelligence", inventoryIntelligenceRoutes);
+app.use("/api/inventory-simulator", inventorySimulatorRoutes);
 
 // ── Health check ─────────────────────────────────────────────────────────────
 app.get("/", (req, res) => {
@@ -300,6 +302,13 @@ const startServer = async () => {
     logger.info('Inventory batch and return tables verified successfully');
   } catch (err) {
     logger.error('Inventory intelligence table initialization failed', { error: err.message });
+  }
+
+  try {
+    await pool.ensureInventorySimulatorTables();
+    logger.info('Inventory simulator scenario table verified successfully');
+  } catch (err) {
+    logger.error('Inventory simulator scenario table initialization failed', { error: err.message });
   }
 
   try {
