@@ -78,18 +78,36 @@ const respondWithSimulatorError = (res, error, action) => {
 };
 
 const getCatalog = async (_req, res) => {
-  const apiKey = process.env.ML_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ success: false, message: 'ML_API_KEY is not configured' });
-  }
   try {
-    const response = await axios.get(`${ML_BASE_URL}/inventory-simulator/catalog`, {
-      headers: { 'X-API-Key': apiKey },
-      timeout: 30000
-    });
-    return res.json({ success: true, ...response.data });
+    const result = await pool.query(
+      `SELECT p.id, p.name, p.sku, p.category, p.stock_quantity,
+              p.reorder_level, p.cost_price, p.selling_price,
+              p.discount_percentage, lead.lead_time_days
+       FROM products p
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(sp.lead_time_days, supplier.lead_time_days) AS lead_time_days
+         FROM supplier_products sp
+         JOIN suppliers supplier ON supplier.id = sp.supplier_id
+         WHERE sp.product_id = p.id AND sp.available = TRUE
+         ORDER BY sp.unit_cost, COALESCE(sp.lead_time_days, supplier.lead_time_days)
+         LIMIT 1
+       ) lead ON TRUE
+       WHERE p.is_active = TRUE
+       ORDER BY p.category NULLS LAST, p.name, p.id
+       LIMIT 5000`
+    );
+    const categories = [...new Set(
+      result.rows
+        .map((product) => product.category?.trim())
+        .filter(Boolean)
+    )].sort((left, right) => left.localeCompare(right));
+    return res.json({ success: true, products: result.rows, categories });
   } catch (error) {
-    return respondWithSimulatorError(res, error, 'load the simulator catalog');
+    logger.error('Could not load inventory simulator catalog', { message: error.message });
+    return res.status(500).json({
+      success: false,
+      message: 'Could not load the simulator catalog.'
+    });
   }
 };
 

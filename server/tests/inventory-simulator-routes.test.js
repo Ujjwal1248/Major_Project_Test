@@ -3,6 +3,7 @@ const test = require('node:test');
 const router = require('../routes/inventory-simulator.routes');
 const controller = require('../controllers/inventory-simulator.controller');
 const { explainInventoryScenario } = require('../services/business-assistant.service');
+const pool = require('../db/db');
 
 const response = () => ({
   statusCode: 200,
@@ -31,6 +32,37 @@ test('protects simulator routes to authenticated admin users', () => {
   let adminPassed = false;
   authorize({ user: { role: 'admin' } }, response(), () => { adminPassed = true; });
   assert.equal(adminPassed, true);
+});
+
+test('loads the simulator catalog from PostgreSQL without requiring the ML service', async () => {
+  const originalQuery = pool.query;
+  const previousApiKey = process.env.ML_API_KEY;
+  let catalogQuery = '';
+  pool.query = async (query) => {
+    catalogQuery = query;
+    return {
+      rows: [
+        { id: 1, name: 'Tea', category: ' Grocery ' },
+        { id: 2, name: 'Uncategorized item', category: null }
+      ]
+    };
+  };
+  delete process.env.ML_API_KEY;
+
+  try {
+    const res = response();
+    await controller.getCatalog({}, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.payload.products.map((product) => product.id), [1, 2]);
+    assert.deepEqual(res.payload.categories, ['Grocery']);
+    assert.match(catalogQuery, /FROM products p/);
+    assert.match(catalogQuery, /FROM supplier_products sp/);
+  } finally {
+    pool.query = originalQuery;
+    if (previousApiKey === undefined) delete process.env.ML_API_KEY;
+    else process.env.ML_API_KEY = previousApiKey;
+  }
 });
 
 test('accepts only bounded simulator controls and unique product identifiers', () => {
