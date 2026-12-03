@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from inventory_simulator import simulate_inventory
+from inventory_simulator import select_forecast_window, simulate_inventory
 
 
 class InventorySimulatorTests(unittest.TestCase):
@@ -60,6 +60,28 @@ class InventorySimulatorTests(unittest.TestCase):
             delivery_delay_days=delivery_delay,
             additional_order_quantity=additional_quantity,
         )["products"][0]
+
+    def test_selects_current_window_from_a_forecast_generated_earlier(self):
+        stored_forecast = [{
+            "date": (self.as_of - timedelta(days=6) + timedelta(days=index)).isoformat(),
+            "predicted": index,
+        } for index in range(90)]
+
+        selected = select_forecast_window(stored_forecast, self.as_of, 7)
+
+        self.assertEqual(
+            [day["date"] for day in selected],
+            [(self.as_of + timedelta(days=index)).isoformat() for index in range(1, 8)],
+        )
+        self.assertEqual([day["predicted"] for day in selected], list(range(7, 14)))
+
+    def test_rejects_forecast_without_full_future_window(self):
+        stored_forecast = [{
+            "date": (self.as_of - timedelta(days=6) + timedelta(days=index)).isoformat(),
+            "predicted": index,
+        } for index in range(7)]
+
+        self.assertIsNone(select_forecast_window(stored_forecast, self.as_of, 7))
 
     def test_daily_stock_balance_and_lost_sales(self):
         result = self.run_simulation()

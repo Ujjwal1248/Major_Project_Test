@@ -517,11 +517,16 @@ Implementation: [server/controllers/purchasing.controller.js](server/controllers
   does not create a purchase order. Simulation code does not write inventory,
   batch, movement, or order records. Only the explicit save endpoint writes a
   user-owned scenario snapshot.
-- Missing/stale stored forecast coverage, unavailable lead time for a
-  hypothetical order, and tracked-batch quantities exceeding product stock
-  produce an explicit error rather than fabricated values. The existing
-  forecast-job generator accepts 7/15/30/90 days; 14- and 60-day simulations
-  need a stored 15- or 90-day forecast respectively. The optional qualitative
+- The simulator uses a stored forecast only when it contains consecutive daily
+  values covering the requested dates starting tomorrow; an older forecast
+  remains usable while those future dates are still present. If no qualifying
+  forecast exists, the page can queue the existing forecast job for each
+  selected product and retry. Products without enough sales history still
+  produce an explicit error rather than invented demand. The forecast-job
+  generator accepts 7/15/30/90 days; 14- and 60-day simulations need a stored
+  15- or 90-day forecast respectively. Unavailable lead time for a hypothetical
+  order and tracked-batch quantities exceeding product stock also produce an
+  explicit error. The optional qualitative
   explanation uses the existing Groq or Gemini provider and only server-
   calculated result summaries; the displayed metrics remain authoritative.
   No new model or Monte Carlo probability is used.

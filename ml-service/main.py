@@ -25,7 +25,7 @@ from forecasting import (
     forecast_product,
     estimate_historical_event_effect,
 )
-from inventory_simulator import simulate_inventory
+from inventory_simulator import select_forecast_window, simulate_inventory
 
 app = FastAPI(title="IntelliStock ML Service")
 
@@ -178,21 +178,12 @@ def run_inventory_simulation(
         product_id = int(row["product_id"])
         if product_id in forecasts:
             continue
-        daily_values = row["daily_values"] or []
-        if len(daily_values) < request.horizon_days:
-            continue
-        selected_values = daily_values[:request.horizon_days]
-        try:
-            forecast_dates = [
-                date.fromisoformat(str(value["date"])[:10])
-                for value in selected_values
-            ]
-        except (KeyError, TypeError, ValueError):
-            continue
-        if any(
-            forecast_dates[index] != as_of + timedelta(days=index + 1)
-            for index in range(request.horizon_days)
-        ):
+        selected_values = select_forecast_window(
+            row["daily_values"] or [],
+            as_of,
+            request.horizon_days,
+        )
+        if selected_values is None:
             continue
         forecasts[product_id] = selected_values
         forecast_metadata[product_id] = {

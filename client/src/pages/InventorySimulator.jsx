@@ -26,6 +26,8 @@ import {
   YAxis
 } from 'recharts'
 import {
+  generateProductForecast,
+  getForecastJobStatus,
   getSavedScenarios,
   getSimulatorCatalog,
   explainInventoryScenario,
@@ -123,6 +125,9 @@ function InventorySimulator() {
   const [aiExplanation, setAiExplanation] = useState('')
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
+  const [refreshingForecasts, setRefreshingForecasts] = useState(false)
+  const [forecastRefreshAvailable, setForecastRefreshAvailable] = useState(false)
+  const [forecastRefreshProgress, setForecastRefreshProgress] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -248,14 +253,78 @@ function InventorySimulator() {
     setRunning(true)
     setError('')
     setNotice('')
+    setForecastRefreshAvailable(false)
     try {
       const result = await runInventorySimulation(configuration)
       setSimulation(result)
       setAiExplanation('')
     } catch (runError) {
-      setError(getErrorMessage(runError, 'Simulation could not be completed.'))
+      const message = getErrorMessage(runError, 'Simulation could not be completed.')
+      setError(message)
+      setForecastRefreshAvailable(message.includes('No current stored forecast covers'))
     } finally {
       setRunning(false)
+    }
+  }
+
+  const generateForecastsAndRetry = async () => {
+    const productIdsToRefresh = [...selectedIds]
+    const requestedConfiguration = configuration
+    const forecastHorizon = { 7: 7, 14: 15, 30: 30, 60: 90 }[horizonDays]
+    const productsWithoutHistory = []
+    setRefreshingForecasts(true)
+    setForecastRefreshAvailable(false)
+    setError('')
+    setNotice('')
+
+    try {
+      for (const [index, productId] of productIdsToRefresh.entries()) {
+        const product = products.find((item) => Number(item.id) === productId)
+        setForecastRefreshProgress(
+          `Generating forecast ${index + 1} of ${productIdsToRefresh.length}${product ? ` · ${product.name}` : ''}`
+        )
+        let job = await generateProductForecast(productId, forecastHorizon)
+        let attempts = 0
+        while (['queued', 'running'].includes(job.status) && attempts < 450) {
+          await new Promise((resolve) => setTimeout(resolve, 2000))
+          job = await getForecastJobStatus(job.id)
+          attempts += 1
+        }
+
+        if (['queued', 'running'].includes(job.status)) {
+          throw new Error('Forecast generation is taking too long. Check its status in Analytics and try again.')
+        }
+        if (job.status !== 'completed') {
+          throw new Error(job.error || job.status_message || 'Forecast generation failed.')
+        }
+
+        const insufficient = (job.result_metadata?.insufficient_products || [])
+          .find((item) => Number(item.product_id) === productId)
+        if (insufficient) {
+          const history = `${insufficient.history_days ?? 0} calendar days and ${insufficient.active_days ?? 0} days with sales`
+          productsWithoutHistory.push(
+            `${product?.name || `Product ${productId}`} (${insufficient.reason || `only ${history}; at least 14 calendar days and 3 sales days are required`})`
+          )
+        }
+      }
+
+      if (productsWithoutHistory.length) {
+        setError(`A current forecast could not be generated for: ${productsWithoutHistory.join('; ')}.`)
+        return
+      }
+
+      setForecastRefreshProgress('Forecasts are ready. Running the simulation…')
+      const result = await runInventorySimulation(requestedConfiguration)
+      setSimulation(result)
+      setAiExplanation('')
+      setNotice('Current forecasts generated from sales history; simulation completed.')
+    } catch (refreshError) {
+      const message = getErrorMessage(refreshError, 'Could not generate current forecasts.')
+      setError(message)
+      setForecastRefreshAvailable(message.includes('No current stored forecast covers'))
+    } finally {
+      setRefreshingForecasts(false)
+      setForecastRefreshProgress('')
     }
   }
 
@@ -339,6 +408,26 @@ function InventorySimulator() {
           <span>{error}</span>
         </div>
       )}
+      {forecastRefreshAvailable && selectedIds.length > 0 && (
+        <section className="flex flex-col gap-3 rounded-xl border border-primary-200 bg-primary-50 p-4 text-sm text-primary-900 dark:border-primary-900 dark:bg-primary-950/30 dark:text-primary-100 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-semibold">Refresh forecast coverage</p>
+            <p className="mt-1 text-xs text-primary-800 dark:text-primary-200">
+              Generate forecasts for the selected products from their sales history, then retry. Products without enough history will be reported instead of assigned invented demand.
+            </p>
+            {refreshingForecasts && <p role="status" className="mt-2 text-xs font-medium">{forecastRefreshProgress}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={generateForecastsAndRetry}
+            disabled={refreshingForecasts || running}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {refreshingForecasts ? <span className="h-4 w-4 animate-spin motion-reduce:animate-none rounded-full border-2 border-white border-t-transparent" /> : <TrendingUp size={16} />}
+            {refreshingForecasts ? 'Generating…' : 'Generate forecasts and retry'}
+          </button>
+        </section>
+      )}
       {notice && <div role="status" className="rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800 dark:border-success-900 dark:bg-success-950/30 dark:text-success-200">{notice}</div>}
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
@@ -359,6 +448,7 @@ function InventorySimulator() {
                 min="-100"
                 max="1000"
                 value={demandChange}
+                disabled={refreshingForecasts}
                 onChange={(event) => setDemandChange(event.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
@@ -370,6 +460,7 @@ function InventorySimulator() {
                 min="0"
                 max="3650"
                 value={deliveryDelay}
+                disabled={refreshingForecasts}
                 onChange={(event) => setDeliveryDelay(event.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
@@ -381,6 +472,7 @@ function InventorySimulator() {
                 min="0"
                 max="2147483647"
                 value={additionalQuantity}
+                disabled={refreshingForecasts}
                 onChange={(event) => setAdditionalQuantity(event.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
@@ -393,6 +485,7 @@ function InventorySimulator() {
                     type="button"
                     key={period}
                     onClick={() => setHorizonDays(period)}
+                    disabled={refreshingForecasts}
                     aria-pressed={horizonDays === period}
                     className={`flex-1 rounded-md px-1 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${horizonDays === period ? 'bg-primary-700 text-white shadow-sm' : 'text-gray-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700'}`}
                   >
@@ -410,17 +503,18 @@ function InventorySimulator() {
                 <select
                   id="sim-category"
                   value={categoryFilter}
+                  disabled={refreshingForecasts}
                   onChange={(event) => setCategoryFilter(event.target.value)}
                   className="max-w-[220px] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 >
                   <option value="">All categories</option>
                   {categories.map((category) => <option key={category} value={category}>{category}</option>)}
                 </select>
-                <button type="button" onClick={toggleVisible} className="rounded-lg px-2.5 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-300 dark:hover:bg-primary-950/40">
+                <button type="button" onClick={toggleVisible} disabled={refreshingForecasts} className="rounded-lg px-2.5 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-300 dark:hover:bg-primary-950/40">
                   {visibleProducts.length && visibleProducts.every((product) => selectedIds.includes(Number(product.id))) ? 'Clear visible' : 'Select visible'}
                 </button>
               </div>
-              <span className="text-xs text-gray-500 dark:text-slate-400">Only current stored forecast coverage is simulated.</span>
+              <span className="text-xs text-gray-500 dark:text-slate-400">A stored forecast must cover the selected future dates.</span>
             </div>
 
             <div className="mt-3 max-h-64 space-y-1 overflow-y-auto rounded-xl border border-gray-200 p-2 dark:border-slate-800">
@@ -432,8 +526,8 @@ function InventorySimulator() {
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(id)}
+                        disabled={refreshingForecasts || (!selectedIds.includes(id) && selectedIds.length >= 100)}
                         onChange={() => toggleProduct(id)}
-                        disabled={!selectedIds.includes(id) && selectedIds.length >= 100}
                         className="h-4 w-4 rounded border-gray-300 text-primary-700 focus:ring-2 focus:ring-primary-600"
                       />
                       <span className="min-w-0">
@@ -450,7 +544,7 @@ function InventorySimulator() {
               }) : <p className="px-3 py-8 text-center text-sm text-gray-500 dark:text-slate-400">No products in this category.</p>}
             </div>
             <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">
-              A current forecast must cover the selected period. If unavailable, generate a forecast in Analytics; the simulator will not invent missing demand.
+              The simulator uses stored values for the selected future dates. If coverage is missing, generate forecasts here from sales history; it will not invent demand.
             </p>
           </div>
 
@@ -458,7 +552,7 @@ function InventorySimulator() {
             <button
               type="button"
               onClick={runScenario}
-              disabled={running || selectedIds.length === 0}
+              disabled={running || refreshingForecasts || selectedIds.length === 0}
               className="inline-flex items-center gap-2 rounded-xl bg-primary-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {running ? <span className="h-4 w-4 animate-spin motion-reduce:animate-none rounded-full border-2 border-white border-t-transparent" /> : <Play size={16} />}
@@ -476,7 +570,7 @@ function InventorySimulator() {
             <button
               type="button"
               onClick={saveScenario}
-              disabled={saving || !simulation}
+              disabled={saving || refreshingForecasts || !simulation}
               className="inline-flex items-center gap-2 rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               title="Recalculates on the server before saving the result snapshot"
             >
@@ -485,7 +579,7 @@ function InventorySimulator() {
             <button
               type="button"
               onClick={explainScenario}
-              disabled={explaining || !simulation}
+              disabled={explaining || refreshingForecasts || !simulation}
               className="inline-flex items-center gap-2 rounded-xl border border-primary-200 px-4 py-2.5 text-sm font-semibold text-primary-800 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-primary-900 dark:text-primary-200 dark:hover:bg-primary-950/40"
               title="Recalculates on the server and asks the configured Groq or Gemini provider to explain those results"
             >

@@ -13,6 +13,33 @@ def _as_date(value: Any) -> Optional[date]:
     return date.fromisoformat(str(value)[:10])
 
 
+def select_forecast_window(
+    daily_values: Any,
+    as_of: date,
+    horizon_days: int,
+) -> Optional[List[Dict[str, Any]]]:
+    if not isinstance(daily_values, list):
+        return None
+
+    start_date = as_of + timedelta(days=1)
+    for start_index, value in enumerate(daily_values):
+        if not isinstance(value, dict):
+            continue
+        try:
+            if _as_date(value.get("date")) != start_date:
+                continue
+            window = daily_values[start_index:start_index + horizon_days]
+            window_dates = [_as_date(day.get("date")) for day in window]
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if len(window) == horizon_days and all(
+            day == start_date + timedelta(days=index)
+            for index, day in enumerate(window_dates)
+        ):
+            return window
+    return None
+
+
 def _number(value: Any, default: float = 0.0) -> float:
     if value is None:
         return default
@@ -442,7 +469,7 @@ def simulate_inventory(
         "as_of": as_of.isoformat(),
         "horizon_days": horizon_days,
         "assumptions": {
-            "forecast_source": "Latest stored completed forecast with enough future daily values",
+            "forecast_source": "Latest stored completed forecast with a consecutive window starting tomorrow",
             "demand_change_percent": demand_change_percent,
             "delivery_delay_days": delivery_delay_days,
             "additional_order_quantity_per_product": additional_order_quantity,
